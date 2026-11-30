@@ -182,6 +182,40 @@ for (const k in MAT) {
   m.envMapIntensity = k.startsWith('gun') || k === 'lens' ? 0.35 : 0.015;
 }
 
+/* 枪械磨损贴图：拉丝划痕 / 边角积灰 / 油污，用作 roughness+bump，消除"纯色塑料感" */
+const gunWearTex = canvasTex(512, (ctx, s) => {
+  ctx.fillStyle = '#9a9a9a'; ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 1300; i++) {
+    const y = Math.random() * s, x = Math.random() * s, w = 6 + Math.random() * 70;
+    const v = Math.random() < 0.55 ? 220 : 55;
+    ctx.strokeStyle = 'rgba(' + v + ',' + v + ',' + v + ',' + (0.10 + Math.random() * 0.30).toFixed(2) + ')';
+    ctx.lineWidth = 0.5 + Math.random() * 1.6;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y + (Math.random() - 0.5) * 3); ctx.stroke();
+  }
+  for (let i = 0; i < 48; i++) {
+    const x = Math.random() * s, y = Math.random() * s, r = 10 + Math.random() * 54;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, Math.random() < 0.7 ? 'rgba(24,24,24,.55)' : 'rgba(238,238,238,.32)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  }
+  for (let i = 0; i < 9000; i++) {
+    const g2 = Math.random() * 255;
+    ctx.fillStyle = 'rgba(' + g2 + ',' + g2 + ',' + g2 + ',0.10)';
+    ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+  }
+}, 2, 2);
+
+[MAT.gunMetal, MAT.gunSteel, MAT.gunPoly].forEach(m => {
+  m.roughnessMap = gunWearTex;
+  m.bumpMap = gunWearTex;
+  m.bumpScale = 0.0026;
+  m.needsUpdate = true;
+});
+MAT.gunMetal.roughness = 0.62;
+MAT.gunSteel.roughness = 0.44;
+MAT.gunPoly.roughness = 0.92;
+
 /* 倒角方块（用于枪械/道具，比裸 Box 更接近真实硬表面） */
 function roundedBoxGeo(w, h, d, r) {
   r = Math.min(r, w / 2.02, h / 2.02, d / 2.02);
@@ -231,30 +265,72 @@ function railTeeth(group, y, zStart, zEnd, count) {
   }
 }
 
-/* 第一人称双手：护手套 + 前臂，避免枪械"悬空" */
+/* 第一人称双手：护手套 + 手指 + 护腕 + 前臂，让枪械有明确的握持来源 */
+function limbBetween(a, b, r1, r2, mat) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r1, len, 14), mat);
+  m.position.copy(a).addScaledVector(dir, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  return m;
+}
+
 function buildHands(weaponId) {
   const g = new THREE.Group();
-  const forearm = (x, y, z, len, rx, ry, rz) => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.052, len, 14), MAT.sleeve);
-    m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const handGeo = roundedBoxGeo(0.054, 0.094, 0.070, 0.015);
+
+  const mkHand = (pos, rx, ry) => {
+    const m = new THREE.Mesh(handGeo, MAT.glove);
+    m.position.copy(pos); m.rotation.set(rx, ry, 0);
     return m;
   };
-  const hand = (x, y, z, w, h, d, rx, ry) => {
-    const m = new THREE.Mesh(roundedBoxGeo(w, h, d, 0.012), MAT.glove);
-    m.position.set(x, y, z); m.rotation.set(rx, ry, 0);
-    return m;
+  /* 前臂 + 护腕 + 肘垫 */
+  const arm = (hand, elbow) => {
+    const grp = new THREE.Group();
+    const d = elbow.clone().sub(hand), dn = d.clone().normalize();
+    grp.add(limbBetween(hand.clone().addScaledVector(dn, 0.030), elbow, 0.041, 0.058, MAT.sleeve));
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.030, 16), MAT.dark);
+    band.position.copy(hand).addScaledVector(dn, 0.048);
+    band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dn);
+    grp.add(band);
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.060, 12, 10), MAT.dark);
+    pad.position.copy(elbow); pad.scale.set(1, 0.82, 1.12);
+    grp.add(pad);
+    return grp;
   };
+  /* 四指 + 拇指：包住枪身 */
+  const fingers = (base, side, step) => {
+    for (let i = 0; i < 4; i++) {
+      const f = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.036, 0.019), MAT.glove);
+      f.position.copy(base).addScaledVector(side, (i - 1.5) * step);
+      f.rotation.x = 0.55;
+      g.add(f);
+    }
+    const th = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.032, 0.017), MAT.glove);
+    th.position.copy(base).addScaledVector(side, 2.1 * step).add(V(0, 0.026, -0.014));
+    th.rotation.set(-0.5, 0, 0.4);
+    g.add(th);
+  };
+
+  let rh, lh, re, le;
   if (weaponId === 'sr') {
-    // 狙击：右手握把、左手托前托
-    g.add(hand(0.002, -0.150, 0.080, 0.052, 0.095, 0.070, 0.3, 0));
-    g.add(hand(-0.004, -0.070, -0.330, 0.055, 0.080, 0.085, -0.1, 0));
+    rh = V(0.002, -0.150, 0.080); lh = V(-0.004, -0.070, -0.330);
+    re = V(0.180, -0.470, 0.470); le = V(-0.240, -0.400, 0.010);
   } else if (weaponId === 'smg') {
-    g.add(hand(0.002, -0.140, 0.050, 0.050, 0.090, 0.066, 0.30, 0));
-    g.add(hand(-0.002, -0.040, -0.210, 0.052, 0.072, 0.080, -0.08, 0));
+    rh = V(0.002, -0.140, 0.050); lh = V(-0.002, -0.040, -0.210);
+    re = V(0.175, -0.455, 0.450); le = V(-0.230, -0.375, 0.080);
   } else {
-    g.add(hand(0.002, -0.145, 0.078, 0.052, 0.095, 0.070, 0.32, 0));
-    g.add(hand(-0.002, -0.028, -0.360, 0.055, 0.076, 0.090, -0.06, 0));
+    rh = V(0.002, -0.145, 0.078); lh = V(-0.002, -0.028, -0.360);
+    re = V(0.178, -0.465, 0.470); le = V(-0.245, -0.395, -0.010);
   }
+
+  g.add(mkHand(rh.clone().add(V(0.004, 0.004, 0.004)), 0.30, 0.05));
+  g.add(mkHand(lh.clone().add(V(-0.004, 0.004, -0.004)), -0.05, -0.05));
+  fingers(rh.clone().add(V(0.013, -0.030, 0.004)), V(0, 0, 1), 0.016);
+  fingers(lh.clone().add(V(-0.013, -0.032, 0.000)), V(0, 0, 1), 0.016);
+  g.add(arm(rh, re));
+  g.add(arm(lh, le));
   return g;
 }
 
@@ -413,6 +489,8 @@ function addBox(w, h, d, mat, x, y, z, ry, collide) {
   return m;
 }
 
+let beamTex = null, beamMat = null, glowMat = null;
+
 function buildLevel() {
   // 地面
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(CFG.world * 2.4, CFG.world * 2.4), MAT.floor);
@@ -503,7 +581,70 @@ function buildLevel() {
     head.position.set(x, 6.5, z); scene.add(head);
     const lamp = new THREE.PointLight(0x66d8ff, 2.6, 22, 2);
     lamp.position.set(x, 6.2, z); scene.add(lamp);
+
+    // 体积光锥（加性混合，配合 Bloom 出光柱）
+    if (!beamTex) {
+      beamTex = canvasTex(64, (ctx, s2) => {
+        const g = ctx.createLinearGradient(0, 0, 0, s2);
+        g.addColorStop(0, 'rgba(150,220,255,.60)');
+        g.addColorStop(0.30, 'rgba(120,200,255,.22)');
+        g.addColorStop(1, 'rgba(80,160,225,0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, s2, s2);
+      });
+      beamTex.wrapS = beamTex.wrapT = THREE.ClampToEdgeWrapping;
+      beamMat = new THREE.MeshBasicMaterial({
+        map: beamTex, transparent: true, opacity: 0.16, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      });
+      const gt = canvasTex(64, (ctx, s2) => {
+        const g = ctx.createRadialGradient(s2 / 2, s2 / 2, 0, s2 / 2, s2 / 2, s2 / 2);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.35, 'rgba(180,235,255,.55)');
+        g.addColorStop(1, 'rgba(120,200,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, s2, s2);
+      });
+      glowMat = new THREE.SpriteMaterial({
+        map: gt, color: 0xbfeaff, transparent: true, opacity: 0.75,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+      });
+    }
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 5.6, 6.3, 26, 1, true), beamMat);
+    beam.position.set(x, 3.25, z);
+    scene.add(beam);
+    const glow = new THREE.Sprite(glowMat);
+    glow.scale.set(2.4, 2.4, 1);
+    glow.position.set(x, 6.42, z);
+    scene.add(glow);
   });
+
+  // 地面贴花：油渍 / 焦痕 / 污斑
+  const decalTex = canvasTex(256, (ctx, s2) => {
+    ctx.clearRect(0, 0, s2, s2);
+    const g = ctx.createRadialGradient(s2 / 2, s2 / 2, 0, s2 / 2, s2 / 2, s2 / 2);
+    g.addColorStop(0, 'rgba(20,18,15,.9)');
+    g.addColorStop(0.55, 'rgba(26,24,21,.45)');
+    g.addColorStop(1, 'rgba(24,24,24,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s2 / 2, s2 / 2, s2 / 2, 0, 7); ctx.fill();
+    for (let i = 0; i < 30; i++) {
+      const a = Math.random() * 6.28, r = Math.random() * s2 * 0.40, rr = 6 + Math.random() * 28;
+      const px2 = s2 / 2 + Math.cos(a) * r, py2 = s2 / 2 + Math.sin(a) * r;
+      const g2 = ctx.createRadialGradient(px2, py2, 0, px2, py2, rr);
+      g2.addColorStop(0, 'rgba(10,9,8,.6)'); g2.addColorStop(1, 'rgba(10,9,8,0)');
+      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(px2, py2, rr, 0, 7); ctx.fill();
+    }
+  });
+  decalTex.wrapS = decalTex.wrapT = THREE.ClampToEdgeWrapping;
+  const decalMat = new THREE.MeshBasicMaterial({
+    map: decalTex, transparent: true, opacity: 0.6, color: 0x2b2a26,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, fog: true,
+  });
+  for (let i = 0; i < 24; i++) {
+    const d = new THREE.Mesh(new THREE.PlaneGeometry(2 + Math.random() * 5.5, 2 + Math.random() * 5.5), decalMat);
+    d.rotation.x = -Math.PI / 2;
+    d.rotation.z = Math.random() * 6.28;
+    d.position.set((Math.random() - 0.5) * 84, 0.010 + i * 0.0004, (Math.random() - 0.5) * 84);
+    scene.add(d);
+  }
 
   // 地面警示条（自发光细条，增加科技感）
   for (let i = -2; i <= 2; i++) {
@@ -659,6 +800,7 @@ class Enemy {
     this.patrolT = Math.random() * 2;
     this.coverTarget = null; this.coverTimer = 0;
     this.fireCd = 0;
+    this.hitT = 0; this.recoilKick = 0;
 
     this.group = new THREE.Group();
     this.group.position.copy(this.pos);
@@ -746,38 +888,54 @@ class Enemy {
   applyCombatPose(dt) {
     const B = this.bones;
     if (!B || !B.RightArm) return;
-    const k = Math.min(1, dt * 12);
+    // 动画每帧都会把骨骼写回跑姿，这里必须整帧覆盖（k=1），
+    // 否则只会和跑姿做 19% 的混合，永远到不了持枪姿势
+    const k = 1;
     const rk = this.recoilKick || 0;
-    const hit = this.hitT > 0 ? this.hitT / 0.18 : 0;
+    const hit = this.hitT > 0 ? Math.min(1, this.hitT / 0.28) : 0;
     const lerp = (b, x, y, z) => {
       if (!b) return;
       b.rotation.x += (x - b.rotation.x) * k;
       b.rotation.y += (y - b.rotation.y) * k;
       b.rotation.z += (z - b.rotation.z) * k;
     };
-    // 右臂：握把，后坐时上抬
-    lerp(B.RightArm, -1.00 + rk * 0.35, 0.15, -0.52);
-    lerp(B.RightForeArm, -1.42 - rk * 0.25, 0, 0);
-    // 左臂：托护木
-    lerp(B.LeftArm, -1.14 + rk * 0.18, -0.10, 0.50);
-    lerp(B.LeftForeArm, -1.50, 0, 0);
-    // 躯干随射击轻微后仰
-    lerp(B.Spine2, 0.05 - rk * 0.10 + hit * 0.18, -0.10, 0);
-    lerp(B.Head, -0.03 + rk * 0.05 - hit * 0.10, 0.10, 0);
+    // 右臂：握把位（IK 解算值），后坐时上抬，中弹时被带偏
+    lerp(B.RightArm, -3.267 + rk * 0.30 + hit * 0.26, 0.844 - hit * 0.16, -1.041);
+    lerp(B.RightForeArm, -1.817 - rk * 0.26 + hit * 0.18, 0, 0);
+    // 左臂：托护木（IK 解算值）
+    lerp(B.LeftArm, -1.533 + rk * 0.18 - hit * 0.14, -2.206 + hit * 0.12, 0.265);
+    lerp(B.LeftForeArm, -0.029 - hit * 0.10, 0, 0);
+    // 躯干：射击后仰 + 中弹后折、拧身
+    lerp(B.Spine2, 0.05 - rk * 0.10 + hit * 0.34, -0.10 + hit * 0.26, 0);
+    if (B.Spine1) lerp(B.Spine1, -hit * 0.13, hit * 0.20, 0);
+    lerp(B.Head, -0.03 + rk * 0.05 - hit * 0.26, 0.10 - hit * 0.18, 0);
+    // 整身一顿（明显的受击反应）
+    if (this.model) this.model.position.y = -hit * 0.075;
     if (this.hitT > 0) this.hitT -= dt;
     if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
   }
 
-  /* 把枪械吸附到双手之间（姿势固定，只需算一次） */
+  /* 枪械跟随双手：每帧按左右手骨骼重算位置与朝向，永远握在手里 */
   alignGun() {
-    if (this.gunAligned || !this.bones || !this.gun || !this.bones.LeftHand) return;
+    if (!this.bones || !this.gun || !this.bones.LeftHand || !this.bones.RightHand) return;
     this.group.updateMatrixWorld(true);
-    const lh = this.bones.LeftHand.getWorldPosition(new THREE.Vector3());
     const rh = this.bones.RightHand.getWorldPosition(new THREE.Vector3());
-    this.group.worldToLocal(lh); this.group.worldToLocal(rh);
-    const mid = lh.add(rh).multiplyScalar(0.5);
-    this.gun.position.set(mid.x, mid.y + 0.02, mid.z + 0.16);
-    this.gunAligned = true;
+    const lh = this.bones.LeftHand.getWorldPosition(new THREE.Vector3());
+    this.group.worldToLocal(rh); this.group.worldToLocal(lh);
+    const fwd = lh.clone().sub(rh);          // 握把 → 前握把 = 枪口方向
+    if (fwd.lengthSq() < 1e-6) return;
+    fwd.normalize();
+    // 枪械局部 -Z 为枪口：让 +Z 轴对齐 -fwd，且必须是右手正交基（否则四元数解出来会翻面）
+    const zA = fwd.clone().negate();
+    const upRef = new THREE.Vector3(0, 1, 0);
+    let xA = new THREE.Vector3().crossVectors(upRef, zA);
+    if (xA.lengthSq() < 1e-4) xA.set(1, 0, 0);
+    xA.normalize();
+    const yA = new THREE.Vector3().crossVectors(zA, xA).normalize();
+    this.gun.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA));
+    this.gun.position.copy(rh).addScaledVector(fwd, -0.075);
+    this.gun.position.y -= 0.025;
+    this.gun.visible = true;
   }
 
   nearestCover() {
@@ -792,7 +950,7 @@ class Enemy {
   takeDamage(dmg, part) {
     if (!this.alive) return;
     this.hp -= dmg; this.lastHead = part === 'head';
-    this.hitT = 0.18;
+    this.hitT = 0.28;
     drawHp(this);
     if (this.hp <= 0) { this.die(); return; }
     // 受击后撤退找掩体
@@ -890,15 +1048,18 @@ class Enemy {
         this.patrolT = 2 + Math.random() * 2.5;
       }
       const px = Math.sin(this.patrolDir), pz = Math.cos(this.patrolDir);
-      this.pos.x += px * this.t.speed * 0.45 * dt;
-      this.pos.z += pz * this.t.speed * 0.45 * dt;
-      if (this.pos.distanceTo(this.home) > 7) this.pos.lerp(this.home, 0.02);
+      this.pos.x += px * this.t.speed * 0.85 * dt;
+      this.pos.z += pz * this.t.speed * 0.85 * dt;
+      if (this.pos.distanceTo(this.home) > 8) this.pos.lerp(this.home, 0.02);
       this.group.rotation.y = Math.atan2(px, pz);
       moving = true;
     }
 
     this.pos.x = THREE.MathUtils.clamp(this.pos.x, -CFG.world + 2, CFG.world - 2);
     this.pos.z = THREE.MathUtils.clamp(this.pos.z, -CFG.world + 2, CFG.world - 2);
+    // 与掩体/集装箱做圆形碰撞，避免身体插进箱体
+    const fixed = resolveBody(this.pos.x, this.pos.z, 0.52);
+    this.pos.x = fixed[0]; this.pos.z = fixed[1];
     this.group.position.x = this.pos.x;
     this.group.position.z = this.pos.z;
     this.fireCd -= dt;
@@ -947,6 +1108,31 @@ function drawHp(e) {
   ctx.fillStyle = r > 0.55 ? '#3ef08b' : r > 0.25 ? '#ffb347' : '#ff4d4d';
   ctx.fillRect(1, 1, (w - 2) * r, h - 2);
   texture.needsUpdate = true;
+}
+
+/* 把角色推出掩体方块，消除模型穿模 */
+function resolveBody(x, z, radius) {
+  for (const c of colliders) {
+    if (c.h < 0.45) continue;
+    const cx = THREE.MathUtils.clamp(x, c.minX, c.maxX);
+    const cz = THREE.MathUtils.clamp(z, c.minZ, c.maxZ);
+    const dx = x - cx, dz = z - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > radius * radius) continue;
+    if (d2 > 1e-6) {
+      const d = Math.sqrt(d2);
+      x = cx + (dx / d) * radius;
+      z = cz + (dz / d) * radius;
+    } else {
+      const dl = x - c.minX, dr = c.maxX - x, db = z - c.minZ, dt2 = c.maxZ - z;
+      const m = Math.min(dl, dr, db, dt2);
+      if (m === dl) x = c.minX - radius;
+      else if (m === dr) x = c.maxX + radius;
+      else if (m === db) z = c.minZ - radius;
+      else z = c.maxZ + radius;
+    }
+  }
+  return [x, z];
 }
 
 /* 视线检测：枪口 → 玩家，中间被场景遮挡即视为无视线 */
@@ -1079,6 +1265,9 @@ function updatePlayer(dt) {
   camera.rotation.set(0, 0, 0);
   camera.rotateY(player.yaw);
   camera.rotateX(player.pitch);
+
+  const stanceEl = document.getElementById('stance');
+  if (stanceEl) stanceEl.style.opacity = crouching ? '1' : '0';
 
   // 机瞄 FOV
   const w = WEAPONS[curIdx];
@@ -1315,7 +1504,7 @@ function drawMinimap() {
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
-  if (e.code === 'KeyC' && locked) player.crouch = !player.crouch;
+  if (e.code === 'KeyC' && started && !dead && player.alive) { player.crouch = !player.crouch; e.preventDefault(); }
   if (e.code === 'Digit1') switchWeapon(0);
   if (e.code === 'Digit2') switchWeapon(1);
   if (e.code === 'Digit3') switchWeapon(2);

@@ -23,6 +23,7 @@
   #crosshair .r{top:-1px;width:7px;height:2px}
 
   /* ---------- HUD ---------- */
+  #stance{position:fixed;left:50%;top:calc(50% + 30px);transform:translateX(-50%);font-size:11px;letter-spacing:4px;color:#63f0b4;opacity:0;transition:opacity .16s;z-index:20;pointer-events:none;text-shadow:0 0 10px rgba(0,0,0,.95)}
   #hud{position:fixed;inset:0;pointer-events:none;z-index:15}
   #minimap-wrap{position:absolute;left:28px;top:26px;width:170px;height:170px;border-radius:12px;
     border:1px solid rgba(120,200,255,.22);background:rgba(6,12,18,.5);overflow:hidden;
@@ -106,6 +107,7 @@
 <body>
 <div id="game"></div>
 
+<div id="stance">蹲伏</div>
 <div id="crosshair">
   <div class="dot"></div>
   <div class="line t"></div><div class="line b"></div><div class="line l"></div><div class="line r"></div>
@@ -164,18 +166,18 @@
   <div class="warn" id="load-warn"></div>
 </div>
 
-<script src="three.min.js"></script>
-<script src="js/RGBELoader.js"></script>
-<script src="js/GLTFLoader.js"></script>
-<script src="js/SkeletonUtils.js"></script>
-<script src="js/CopyShader.js"></script>
-<script src="js/Pass.js"></script>
-<script src="js/ShaderPass.js"></script>
-<script src="js/MaskPass.js"></script>
-<script src="js/EffectComposer.js"></script>
-<script src="js/RenderPass.js"></script>
-<script src="js/LuminosityHighPassShader.js"></script>
-<script src="js/UnrealBloomPass.js"></script>
-<script src="game.js"></script>
+<script src="three.min.js?v=20261201c"></script>
+<script src="js/RGBELoader.js?v=20261201c"></script>
+<script src="js/GLTFLoader.js?v=20261201c"></script>
+<script src="js/SkeletonUtils.js?v=20261201c"></script>
+<script src="js/CopyShader.js?v=20261201c"></script>
+<script src="js/Pass.js?v=20261201c"></script>
+<script src="js/ShaderPass.js?v=20261201c"></script>
+<script src="js/MaskPass.js?v=20261201c"></script>
+<script src="js/EffectComposer.js?v=20261201c"></script>
+<script src="js/RenderPass.js?v=20261201c"></script>
+<script src="js/LuminosityHighPassShader.js?v=20261201c"></script>
+<script src="js/UnrealBloomPass.js?v=20261201c"></script>
+<script src="game.js?v=20261201c"></script>
 </body>
 </html>
