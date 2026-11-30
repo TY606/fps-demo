@@ -104,12 +104,40 @@ concreteHeight.width = concreteHeight.height = 512;
 })();
 
 const floorMap = canvasTex(512, (ctx, s) => {
-  ctx.fillStyle = '#5b6159'; ctx.fillRect(0, 0, s, s);
-  ctx.globalAlpha = 0.35; ctx.drawImage(concreteHeight, 0, 0, s, s); ctx.globalAlpha = 1;
-  for (let i = 0; i < 3000; i++) {
-    const g = 60 + Math.random() * 55;
-    ctx.fillStyle = `rgba(${g},${g + 3},${g - 2},${Math.random() * 0.3})`;
-    ctx.fillRect(Math.random() * s, Math.random() * s, 3, 3);
+  // 深色合金甲板：2×2 大板 + 板缝 + 铆钉 + 细斜纹
+  ctx.fillStyle = '#171c22'; ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    const x = i * 256, y = j * 256;
+    ctx.fillStyle = (i + j) % 2 ? '#1e242b' : '#232a32';
+    ctx.fillRect(x + 3, y + 3, 250, 250);
+    ctx.strokeStyle = 'rgba(190,215,240,.045)'; ctx.lineWidth = 1;
+    for (let k = 0; k < 14; k++) {
+      ctx.beginPath(); ctx.moveTo(x + 10, y + 10 + k * 17); ctx.lineTo(x + 246, y + 10 + k * 17); ctx.stroke();
+    }
+    for (const [rx, ry] of [[16, 16], [240, 16], [16, 240], [240, 240]]) {
+      ctx.fillStyle = '#39434d'; ctx.beginPath(); ctx.arc(x + rx, y + ry, 4, 0, 7); ctx.fill();
+    }
+  }
+  ctx.strokeStyle = '#080b0e'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(256, 0); ctx.lineTo(256, 512); ctx.moveTo(0, 256); ctx.lineTo(512, 256);
+  ctx.strokeRect(0, 0, 512, 512); ctx.stroke();
+  for (let i = 0; i < 7000; i++) {
+    const g = Math.random() * 45;
+    ctx.fillStyle = `rgba(${g},${g + 4},${g + 8},${Math.random() * 0.22})`;
+    ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+  }
+}, 24, 24, true);
+
+/* 甲板发光接缝（自发光贴图） */
+const floorEmissive = canvasTex(512, (ctx, s) => {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, s, s);
+  ctx.strokeStyle = '#0c5f74'; ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, s - 8, s - 8);
+  ctx.beginPath(); ctx.moveTo(256, 4); ctx.lineTo(256, s - 4);
+  ctx.moveTo(4, 256); ctx.lineTo(s - 4, 256); ctx.stroke();
+  ctx.fillStyle = '#57e8ff';
+  for (const [x, y] of [[4, 4], [s - 4, 4], [4, s - 4], [s - 4, s - 4]]) {
+    ctx.fillRect(x - 9, y - 9, 18, 18);
   }
 }, 24, 24, true);
 
@@ -143,8 +171,10 @@ metalHeight.width = metalHeight.height = 512;
 })();
 
 const wallMap = canvasTex(512, (ctx, s) => {
-  ctx.fillStyle = '#454f59'; ctx.fillRect(0, 0, s, s);
+  ctx.fillStyle = '#2a3540'; ctx.fillRect(0, 0, s, s);
   ctx.globalAlpha = 0.5; ctx.drawImage(metalHeight, 0, 0, s, s); ctx.globalAlpha = 1;
+  ctx.strokeStyle = 'rgba(120,190,220,.07)'; ctx.lineWidth = 2;
+  for (let y = 0; y < s; y += 128) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke(); }
 }, 3, 1, true);
 const wallNormal = normalFromHeight(metalHeight, 3.0);
 wallNormal.repeat.set(3, 1);
@@ -153,10 +183,18 @@ wallNormal.repeat.set(3, 1);
 const MAT = {
   floor: new THREE.MeshStandardMaterial({
     map: floorMap, normalMap: floorNormal, roughnessMap: floorRough,
-    roughness: 0.95, metalness: 0.03, normalScale: new THREE.Vector2(0.5, 0.5),
+    emissive: 0x2fd8ff, emissiveMap: floorEmissive, emissiveIntensity: 0.55,
+    roughness: 0.62, metalness: 0.38, normalScale: new THREE.Vector2(0.5, 0.5),
   }),
-  concrete: new THREE.MeshStandardMaterial({ color: 0x8a8f8a, roughness: 0.92, metalness: 0.02 }),
-  wall: new THREE.MeshStandardMaterial({ map: wallMap, normalMap: wallNormal, roughness: 0.62, metalness: 0.55 }),
+  alloy: new THREE.MeshStandardMaterial({ color: 0x2c353f, roughness: 0.46, metalness: 0.78 }),
+  panel: new THREE.MeshStandardMaterial({ color: 0x1e252c, roughness: 0.80, metalness: 0.18 }),
+  panelDark: new THREE.MeshStandardMaterial({ color: 0x141a20, roughness: 0.84, metalness: 0.16 }),
+  alloyDark: new THREE.MeshStandardMaterial({ color: 0x171d24, roughness: 0.55, metalness: 0.65 }),
+  alloyTrim: new THREE.MeshStandardMaterial({ color: 0x3f4d5a, roughness: 0.32, metalness: 0.9 }),
+  holo: new THREE.MeshBasicMaterial({ color: 0x25d5ff, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  concrete: new THREE.MeshStandardMaterial({ color: 0x6a737c, roughness: 0.92, metalness: 0.02 }),
+  wall: new THREE.MeshStandardMaterial({ map: wallMap, normalMap: wallNormal, roughness: 0.62, metalness: 0.55,
+    emissive: 0x123a4a, emissiveMap: wallMap, emissiveIntensity: 0.5 }),
   rust: new THREE.MeshStandardMaterial({ color: 0x8a4a32, roughness: 0.78, metalness: 0.35 }),
   dark: new THREE.MeshStandardMaterial({ color: 0x23282d, roughness: 0.55, metalness: 0.7 }),
   // 枪械
@@ -166,10 +204,17 @@ const MAT = {
   gunAccent: new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.35, metalness: 0.9 }),
   lens: new THREE.MeshStandardMaterial({ color: 0x0a2a30, roughness: 0.08, metalness: 0.4,
     emissive: 0x1fd8ff, emissiveIntensity: 0.55, side: THREE.DoubleSide }),
-  emissiveCyan: new THREE.MeshStandardMaterial({ color: 0x0e2a33, emissive: 0x25d5ff, emissiveIntensity: 1.6, roughness: .4 }),
+  emissiveCyan: new THREE.MeshStandardMaterial({ color: 0x0a2028, emissive: 0x25d5ff, emissiveIntensity: 0.95, roughness: .4 }),
   emissiveWarm: new THREE.MeshStandardMaterial({ color: 0x2a2010, emissive: 0xffb14d, emissiveIntensity: 1.4, roughness: .4 }),
-  glove: new THREE.MeshStandardMaterial({ color: 0x2f332e, roughness: 0.82, metalness: 0.08 }),
-  sleeve: new THREE.MeshStandardMaterial({ color: 0x4a5142, roughness: 0.94, metalness: 0.02 }),
+  glove: new THREE.MeshStandardMaterial({ color: 0x25282a, roughness: 0.74, metalness: 0.12 }),
+  // 新枪皮「VANGUARD / 先锋」：石墨黑陶瓷 + 冷光条 + 青色阳极件
+  skinBody: new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.72, metalness: 0.22 }),
+  skinPlate: new THREE.MeshStandardMaterial({ color: 0x232a31, roughness: 0.58, metalness: 0.38 }),
+  skinTrim: new THREE.MeshStandardMaterial({ color: 0x0b3a44, roughness: 0.42, metalness: 0.85 }),
+  skinGlow: new THREE.MeshStandardMaterial({ color: 0x06222a, emissive: 0x2fd8ff, emissiveIntensity: 2.2, roughness: 0.3, metalness: 0.2 }),
+  skinGlowWarm: new THREE.MeshStandardMaterial({ color: 0x2a1406, emissive: 0xff7a2e, emissiveIntensity: 1.8, roughness: 0.3, metalness: 0.2 }),
+  skinSteel: new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.42, metalness: 0.60 }),
+  sleeve: new THREE.MeshStandardMaterial({ color: 0x22261f, roughness: 0.96, metalness: 0.02 }),
 };
 
 /* r128 无颜色管理：十六进制颜色按线性解读会整体偏白，统一转回线性空间 */
@@ -179,7 +224,7 @@ for (const k in MAT) {
   if (m.color) m.color.convertSRGBToLinear();
   // 枪械保留较强反射（金属质感），场景构件大幅收敛 IBL，避免整场发白
   // 棚拍 HDR 计权很亮：场景构件只用它做极弱补光，枪械保留反射以出金属质感
-  m.envMapIntensity = k.startsWith('gun') || k === 'lens' ? 0.35 : 0.015;
+  m.envMapIntensity = k.startsWith('gun') ? 0.35 : (k.startsWith('skin') ? 0.20 : (k === 'lens' ? 0.35 : 0.015));
 }
 
 /* 枪械磨损贴图：拉丝划痕 / 边角积灰 / 油污，用作 roughness+bump，消除"纯色塑料感" */
@@ -259,7 +304,7 @@ const WEAPONS = [
 function railTeeth(group, y, zStart, zEnd, count) {
   const step = (zEnd - zStart) / count;
   for (let i = 0; i < count; i++) {
-    const t = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.006, step * 0.62), MAT.gunMetal);
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.006, step * 0.62), MAT.skinBody);
     t.position.set(0, y, zStart + step * (i + 0.5));
     group.add(t);
   }
@@ -277,6 +322,9 @@ function limbBetween(a, b, r1, r2, mat) {
 
 function buildHands(weaponId) {
   const g = new THREE.Group();
+  const lg = new THREE.Group();   // 左手（换弹时整体位移去抓弹匣/拉机柄）
+  const rg = new THREE.Group();   // 右手（扣扳机，基本不动）
+  g.add(lg); g.add(rg);
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const handGeo = roundedBoxGeo(0.054, 0.094, 0.070, 0.015);
 
@@ -289,59 +337,92 @@ function buildHands(weaponId) {
   const arm = (hand, elbow) => {
     const grp = new THREE.Group();
     const d = elbow.clone().sub(hand), dn = d.clone().normalize();
-    grp.add(limbBetween(hand.clone().addScaledVector(dn, 0.030), elbow, 0.041, 0.058, MAT.sleeve));
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.030, 16), MAT.dark);
+    grp.add(limbBetween(hand.clone().addScaledVector(dn, 0.028), elbow, 0.030, 0.040, MAT.sleeve));
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.026, 16), MAT.dark);
     band.position.copy(hand).addScaledVector(dn, 0.048);
     band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dn);
     grp.add(band);
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.060, 12, 10), MAT.dark);
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.040, 12, 10), MAT.dark);
     pad.position.copy(elbow); pad.scale.set(1, 0.82, 1.12);
     grp.add(pad);
     return grp;
   };
   /* 四指 + 拇指：包住枪身 */
-  const fingers = (base, side, step) => {
+  const fingers = (base, side, step, parent) => {
     for (let i = 0; i < 4; i++) {
       const f = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.036, 0.019), MAT.glove);
       f.position.copy(base).addScaledVector(side, (i - 1.5) * step);
       f.rotation.x = 0.55;
-      g.add(f);
+      (parent || g).add(f);
     }
     const th = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.032, 0.017), MAT.glove);
     th.position.copy(base).addScaledVector(side, 2.1 * step).add(V(0, 0.026, -0.014));
     th.rotation.set(-0.5, 0, 0.4);
-    g.add(th);
+    (parent || g).add(th);
   };
 
   let rh, lh, re, le;
   if (weaponId === 'sr') {
     rh = V(0.002, -0.150, 0.080); lh = V(-0.004, -0.070, -0.330);
-    re = V(0.180, -0.470, 0.470); le = V(-0.240, -0.400, 0.010);
+    re = V(0.150, -0.390, 0.400); le = V(-0.200, -0.330, 0.020);
   } else if (weaponId === 'smg') {
     rh = V(0.002, -0.140, 0.050); lh = V(-0.002, -0.040, -0.210);
-    re = V(0.175, -0.455, 0.450); le = V(-0.230, -0.375, 0.080);
+    re = V(0.145, -0.375, 0.390); le = V(-0.195, -0.315, 0.090);
   } else {
     rh = V(0.002, -0.145, 0.078); lh = V(-0.002, -0.028, -0.360);
-    re = V(0.178, -0.465, 0.470); le = V(-0.245, -0.395, -0.010);
+    re = V(0.148, -0.385, 0.400); le = V(-0.205, -0.325, 0.000);
   }
 
-  g.add(mkHand(rh.clone().add(V(0.004, 0.004, 0.004)), 0.30, 0.05));
-  g.add(mkHand(lh.clone().add(V(-0.004, 0.004, -0.004)), -0.05, -0.05));
-  fingers(rh.clone().add(V(0.013, -0.030, 0.004)), V(0, 0, 1), 0.016);
-  fingers(lh.clone().add(V(-0.013, -0.032, 0.000)), V(0, 0, 1), 0.016);
-  g.add(arm(rh, re));
-  g.add(arm(lh, le));
+  rg.add(mkHand(rh.clone().add(V(0.004, 0.004, 0.004)), 0.30, 0.05));
+  lg.add(mkHand(lh.clone().add(V(-0.004, 0.004, -0.004)), -0.05, -0.05));
+  fingers(rh.clone().add(V(0.013, -0.030, 0.004)), V(0, 0, 1), 0.016, rg);
+  fingers(lh.clone().add(V(-0.013, -0.032, 0.000)), V(0, 0, 1), 0.016, lg);
+  rg.add(arm(rh, re));
+  lg.add(arm(lh, le));
+  g.userData.leftArm = lg;
+  g.userData.rightArm = rg;
+  return g;
+}
+
+/* 枪皮装饰：机匣两侧冷光条 + 枪口发光环 + 弹匣底板灯，统一在三种枪上调用 */
+function skinAccents(g, opt) {
+  const o = opt || {};
+  const zc = o.zc !== void 0 ? o.zc : -0.10;
+  const len = o.len || 0.22;
+  const yTop = o.yTop !== void 0 ? o.yTop : 0.030;
+  // 两侧超薄冷光条
+  for (const sx of [-1, 1]) {
+    g.add(part(0.004, 0.010, len, 0.001, MAT.skinGlow, sx * 0.032, yTop, zc));
+    // 侧面能量带
+    g.add(part(0.003, 0.020, 0.075, 0.001, MAT.skinGlow, sx * 0.0315, yTop - 0.030, zc + 0.03));
+    g.add(part(0.0025, 0.030, 0.022, 0.001, MAT.skinGlowWarm, sx * 0.0315, yTop - 0.008, zc - 0.085));
+  }
+  // 机匣顶部阳极压片
+  g.add(part(0.030, 0.006, len * 0.7, 0.002, MAT.skinTrim, 0, yTop + 0.016, zc + 0.02));
+  // 弹匣底板指示灯（挂在弹匣组下方，跟着弹匣一起动）
+  if (g.userData.mag) {
+    const plate = part(o.magW || 0.05, 0.008, 0.062, 0.002, MAT.skinGlowWarm, 0, o.magBottomY || -0.30, -0.04);
+    g.userData.mag.add(plate);
+    plate.position.sub(g.userData.mag.position);
+  }
+  // 枪口光环
+  if (o.muzzle) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.004, 8, 20), MAT.skinGlow);
+    ring.position.copy(o.muzzle);
+    ring.position.z += 0.02;
+    g.add(ring);
+  }
   return g;
 }
 
 function buildAR() {
   const g = new THREE.Group();
   // 上机匣
-  g.add(part(0.062, 0.082, 0.30, 0.008, MAT.gunMetal, 0, 0, -0.10));
+  g.add(part(0.062, 0.082, 0.30, 0.008, MAT.skinBody, 0, 0, -0.10));
   // 下机匣
-  g.add(part(0.058, 0.062, 0.24, 0.008, MAT.gunMetal, 0, -0.062, -0.06));
+  g.add(part(0.058, 0.062, 0.24, 0.008, MAT.skinPlate, 0, -0.062, -0.06));
   // 护木
-  g.add(part(0.055, 0.062, 0.30, 0.008, MAT.gunPoly, 0, 0.004, -0.40));
+  g.add(part(0.055, 0.062, 0.30, 0.008, MAT.skinBody, 0, 0.004, -0.40));
   // 护木散热孔
   for (let i = 0; i < 5; i++) {
     const h = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.012, 0.022), MAT.dark);
@@ -349,26 +430,39 @@ function buildAR() {
     g.add(h);
   }
   // 枪管
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0125, 0.0125, 0.26, 20), MAT.gunSteel);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0135, 0.0135, 0.26, 20), MAT.skinSteel);
   barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.012, -0.66); barrel.castShadow = true;
   g.add(barrel);
   // 消焰器
-  const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.075, 16), MAT.gunSteel);
+  const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.018, 0.075, 16), MAT.skinSteel);
   brake.rotation.x = Math.PI / 2; brake.position.set(0, 0.012, -0.80);
   g.add(brake);
-  // 弹匣（微弯，用两段）
-  const m1 = part(0.045, 0.13, 0.075, 0.006, MAT.gunPoly, 0, -0.15, -0.055);
-  m1.rotation.x = -0.11; g.add(m1);
-  const m2 = part(0.042, 0.10, 0.070, 0.006, MAT.gunPoly, 0, -0.245, -0.035);
-  m2.rotation.x = -0.22; g.add(m2);
+  // 弹匣（微弯，用两段）；独立成组，换弹时要能掉出去
+  const magG = new THREE.Group();
+  magG.position.set(0, -0.15, -0.055);
+  const m1 = part(0.045, 0.13, 0.075, 0.006, MAT.skinBody, 0, 0, 0);
+  m1.rotation.x = -0.11; magG.add(m1);
+  const m2 = part(0.042, 0.10, 0.070, 0.006, MAT.skinBody, 0, -0.095, 0.020);
+  m2.rotation.x = -0.22; magG.add(m2);
+  g.add(magG);
+  g.userData.mag = magG;
+  // 拉机柄（换弹末尾拉动上膛）
+  const boltH = part(0.020, 0.016, 0.042, 0.003, MAT.skinPlate, 0.038, 0.014, -0.005);
+  g.add(boltH); g.userData.bolt = boltH;
   // 握把
   const grip = part(0.042, 0.135, 0.062, 0.008, MAT.gunPoly, 0, -0.145, 0.075);
   grip.rotation.x = 0.32; g.add(grip);
   // 枪托
-  g.add(part(0.048, 0.070, 0.20, 0.008, MAT.gunPoly, 0, -0.018, 0.20));
-  g.add(part(0.052, 0.100, 0.045, 0.008, MAT.gunPoly, 0, -0.030, 0.30));
-  // 顶部导轨
+  g.add(part(0.048, 0.070, 0.18, 0.008, MAT.skinBody, 0, -0.018, 0.18));
+  g.add(part(0.054, 0.098, 0.042, 0.008, MAT.skinBody, 0, -0.028, 0.265));
+  // 顶部导轨（深色，避免塑料感）
   railTeeth(g, 0.046, -0.28, 0.02, 11);
+  // 顶部冷光内嵌条（第一人称主要看得到的面）
+  g.add(part(0.009, 0.004, 0.26, 0.001, MAT.skinGlow, -0.017, 0.045, -0.10));
+  g.add(part(0.009, 0.004, 0.24, 0.001, MAT.skinGlow, -0.017, 0.037, -0.40));
+  for (let i = 0; i < 4; i++) {
+    g.add(part(0.030, 0.003, 0.012, 0.0008, MAT.skinGlowWarm, 0, 0.036, -0.33 - i * 0.045));
+  }
   // 光学瞄具
   const scopeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.13, 18), MAT.gunMetal);
   scopeBody.rotation.x = Math.PI / 2; scopeBody.position.set(0, 0.070, -0.09);
@@ -385,23 +479,29 @@ function buildAR() {
   const guard = new THREE.Mesh(new THREE.TorusGeometry(0.020, 0.004, 6, 14, Math.PI), MAT.gunMetal);
   guard.rotation.x = Math.PI / 2; guard.position.set(0, -0.098, -0.02); g.add(guard);
 
+  skinAccents(g, { zc: -0.10, len: 0.24, yTop: 0.041, muzzle: new THREE.Vector3(0, 0.012, -0.80), magBottomY: -0.30, magW: 0.05 });
   g.userData.muzzle = new THREE.Vector3(0, 0.012, -0.84);
-  g.userData.hipPos = new THREE.Vector3(0.27, -0.33, -0.50);
+  g.userData.hipPos = new THREE.Vector3(0.265, -0.255, -0.55);
   g.userData.adsPos = new THREE.Vector3(0, -0.039, -0.42);
   return g;
 }
 
 function buildSMG() {
   const g = new THREE.Group();
-  g.add(part(0.058, 0.072, 0.24, 0.008, MAT.gunMetal, 0, 0, -0.06));
-  g.add(part(0.054, 0.056, 0.16, 0.008, MAT.gunPoly, 0, 0.004, -0.26));
+  g.add(part(0.058, 0.072, 0.24, 0.008, MAT.skinBody, 0, 0, -0.06));
+  g.add(part(0.054, 0.056, 0.16, 0.008, MAT.skinPlate, 0, 0.004, -0.26));
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.12, 16), MAT.gunSteel);
   barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.014, -0.38); g.add(barrel);
   const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.05, 14), MAT.gunSteel);
   brake.rotation.x = Math.PI / 2; brake.position.set(0, 0.014, -0.45); g.add(brake);
-  // 直弹匣
-  const mag = part(0.040, 0.19, 0.058, 0.006, MAT.gunPoly, 0, -0.15, -0.10);
-  mag.rotation.x = -0.05; g.add(mag);
+  // 直弹匣（独立组）
+  const magG = new THREE.Group();
+  magG.position.set(0, -0.15, -0.10);
+  const mag = part(0.040, 0.19, 0.058, 0.006, MAT.skinBody, 0, 0, 0);
+  mag.rotation.x = -0.05; magG.add(mag);
+  g.add(magG); g.userData.mag = magG;
+  const boltH = part(0.018, 0.014, 0.036, 0.003, MAT.skinPlate, 0.034, 0.016, 0.02);
+  g.add(boltH); g.userData.bolt = boltH;
   // 前握把
   g.add(part(0.038, 0.10, 0.048, 0.008, MAT.gunPoly, 0, -0.085, -0.24));
   const grip = part(0.040, 0.125, 0.058, 0.008, MAT.gunPoly, 0, -0.132, 0.055);
@@ -415,15 +515,16 @@ function buildSMG() {
   const dot = new THREE.Mesh(new THREE.CircleGeometry(0.011, 16),
     new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.9 }));
   dot.position.set(0, 0.062, -0.087); g.add(dot);
+  skinAccents(g, { zc: -0.06, len: 0.20, yTop: 0.036, muzzle: new THREE.Vector3(0, 0.014, -0.45), magBottomY: -0.25, magW: 0.045 });
   g.userData.muzzle = new THREE.Vector3(0, 0.014, -0.49);
-  g.userData.hipPos = new THREE.Vector3(0.28, -0.34, -0.46);
+  g.userData.hipPos = new THREE.Vector3(0.275, -0.265, -0.52);
   g.userData.adsPos = new THREE.Vector3(0, -0.034, -0.40);
   return g;
 }
 
 function buildSR() {
   const g = new THREE.Group();
-  g.add(part(0.058, 0.080, 0.34, 0.008, MAT.gunMetal, 0, 0, -0.12));
+  g.add(part(0.058, 0.080, 0.34, 0.008, MAT.skinBody, 0, 0, -0.12));
   g.add(part(0.056, 0.058, 0.20, 0.008, MAT.gunPoly, 0, -0.066, -0.05));
   // 长护木
   g.add(part(0.052, 0.058, 0.26, 0.008, MAT.gunPoly, 0, 0.002, -0.42));
@@ -448,9 +549,11 @@ function buildSR() {
   // 拉栓
   const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.05, 10), MAT.gunSteel);
   bolt.rotation.z = Math.PI / 2.6; bolt.position.set(0.042, 0.014, 0.01); g.add(bolt);
-  // 弹匣
-  const mag = part(0.042, 0.10, 0.070, 0.006, MAT.gunPoly, 0, -0.135, -0.075);
-  g.add(mag);
+  // 弹匣（独立组）
+  const magG = new THREE.Group();
+  magG.position.set(0, -0.135, -0.075);
+  const mag = part(0.042, 0.10, 0.070, 0.006, MAT.skinBody, 0, 0, 0);
+  magG.add(mag); g.add(magG); g.userData.mag = magG;
   // 握把
   const grip = part(0.042, 0.135, 0.060, 0.008, MAT.gunPoly, 0, -0.150, 0.075);
   grip.rotation.x = 0.32; g.add(grip);
@@ -464,8 +567,9 @@ function buildSR() {
   const legR = legL.clone(); legR.position.x = 0.035; legR.rotation.z = -0.42; g.add(legR);
   railTeeth(g, 0.042, -0.28, 0.00, 8);
 
+  skinAccents(g, { zc: -0.14, len: 0.26, yTop: 0.040, muzzle: new THREE.Vector3(0, 0.010, -0.95), magBottomY: -0.20, magW: 0.045 });
   g.userData.muzzle = new THREE.Vector3(0, 0.010, -1.00);
-  g.userData.hipPos = new THREE.Vector3(0.29, -0.35, -0.54);
+  g.userData.hipPos = new THREE.Vector3(0.285, -0.275, -0.60);
   g.userData.adsPos = new THREE.Vector3(0, -0.048, -0.46);
   return g;
 }
@@ -524,25 +628,27 @@ function buildLevel() {
   ];
   const coverPoints = [];
   cover.forEach(([x, z, w, d, h], i) => {
-    addBox(w, h, d, i % 3 === 0 ? MAT.concrete : MAT.wall, x, h / 2, z, (i % 4) * 0.04);
+    addBox(w, h, d, i % 3 === 0 ? MAT.panel : MAT.panelDark, x, h / 2, z, (i % 4) * 0.04);
     coverPoints.push(new THREE.Vector3(x, 0, z));
-    // 顶部压条
-    addBox(w * 1.04, 0.10, d * 1.04, MAT.dark, x, h + 0.05, z, 0, false);
+    // 顶部压条 + 发光边（科技护盾掩体）
+    addBox(w * 1.04, 0.10, d * 1.04, MAT.panelDark, x, h + 0.05, z, 0, false);
+    addBox(w * 1.075, 0.05, d * 1.075, MAT.holo, x, h + 0.05, z, 0, false);
   });
 
   // 集装箱（高掩体）
   [[-9, -14], [11, 6], [-28, -26]].forEach(([x, z], i) => {
     const w = 6.2, h = 2.9, d = 2.6;
-    const c = addBox(w, h, d, i === 1 ? MAT.rust : MAT.wall, x, h / 2, z, 0.1 * i);
+    const c = addBox(w, h, d, MAT.panel, x, h / 2, z, 0.1 * i);
     // 瓦楞装饰
     for (let k = -2; k <= 2; k++) {
-      addBox(0.14, h * 0.94, d * 1.02, MAT.dark, x + k * 1.2, h / 2, z, 0.1 * i, false);
+      addBox(0.10, h * 0.90, d * 1.012, MAT.panelDark, x + k * 1.2, h / 2, z, 0.1 * i, false);
     }
     coverPoints.push(new THREE.Vector3(x, 0, z));
   });
 
   // 高台 / 平台
-  addBox(9, 0.35, 9, MAT.concrete, -33, 2.6, -33, 0, false);
+  addBox(9, 0.35, 9, MAT.panel, -33, 2.6, -33, 0, false);
+  addBox(9.3, 0.10, 9.3, MAT.holo, -33, 2.78, -33, 0, false);   // 平台发光边
   for (const [sx, sz] of [[-37, -37], [-29, -37], [-37, -29], [-29, -29]]) {
     addBox(0.5, 2.6, 0.5, MAT.dark, sx, 1.3, sz, 0, false);
   }
@@ -566,7 +672,7 @@ function buildLevel() {
     for (let i = 0; i < 5 - row; i++) {
       const s = new THREE.Mesh(THREE.CapsuleGeometry
         ? new THREE.CapsuleGeometry(0.16, 0.30, 4, 8)
-        : new THREE.SphereGeometry(0.20, 8, 6), MAT.concrete);
+        : new THREE.SphereGeometry(0.20, 8, 6), MAT.alloy);
       s.rotation.z = Math.PI / 2;
       s.position.set(-4 + row * 0.02 + i * 0.42 - 0.8, 0.17 + row * 0.25, 26);
       s.castShadow = true; scene.add(s);
@@ -664,17 +770,244 @@ function buildLevel() {
   }
   dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: 0x9fd8ff, size: 0.035, transparent: true, opacity: 0.45,
+    color: 0x9fd8ff, size: 0.026, transparent: true, opacity: 0.20,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   scene.add(dust);
   scene.userData.dust = dust;
 
+  buildScifi();
+
   return coverPoints;
 }
 
+/* ===================== 科幻化场景填充 ===================== */
+let scifiRings = null;
+function buildScifi() {
+  const W = CFG.world;
+
+  /* ── 天穹：星空 + 星云 + 气态行星 ── */
+  const skyTex = canvasTex(1024, (ctx, s) => {
+    const g = ctx.createLinearGradient(0, 0, 0, s);
+    g.addColorStop(0.00, '#03060a');
+    g.addColorStop(0.30, '#081120');
+    g.addColorStop(0.46, '#12303f');
+    g.addColorStop(0.52, '#17414f');
+    g.addColorStop(0.60, '#080f13');
+    g.addColorStop(1.00, '#04070a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 16; i++) {
+      const x = Math.random() * s, y = Math.random() * s * 0.46;
+      const r = 60 + Math.random() * 200;
+      const c = ['80,140,255', '120,90,220', '60,200,220'][i % 3];
+      const gg = ctx.createRadialGradient(x, y, 0, x, y, r);
+      gg.addColorStop(0, `rgba(${c},.14)`);
+      gg.addColorStop(1, `rgba(${c},0)`);
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+    // 气态行星
+    const px = s * 0.22, py = s * 0.15, pr = s * 0.042;
+    const pg = ctx.createRadialGradient(px - pr * 0.45, py - pr * 0.45, pr * 0.08, px, py, pr);
+    pg.addColorStop(0, 'rgba(255,214,170,.95)');
+    pg.addColorStop(0.55, 'rgba(190,120,84,.80)');
+    pg.addColorStop(1, 'rgba(70,52,58,.55)');
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(px, py, pr, 0, 7); ctx.fill();
+    ctx.save(); ctx.translate(px, py); ctx.rotate(-0.40);
+    ctx.strokeStyle = 'rgba(255,214,178,.30)'; ctx.lineWidth = pr * 0.11;
+    ctx.beginPath(); ctx.ellipse(0, 0, pr * 1.9, pr * 0.40, 0, 0, 7); ctx.stroke();
+    ctx.restore();
+    for (let i = 0; i < 2400; i++) {
+      const x = Math.random() * s, y = Math.random() * s * 0.58;
+      const a = 0.12 + Math.random() * 0.88, r = Math.random() < 0.93 ? 1 : 2.2;
+      ctx.fillStyle = `rgba(${200 + (Math.random() * 55) | 0},${222 + (Math.random() * 33) | 0},255,${a})`;
+      ctx.fillRect(x, y, r, r);
+    }
+    const hg = ctx.createLinearGradient(0, s * 0.43, 0, s * 0.57);
+    hg.addColorStop(0, 'rgba(40,200,255,0)');
+    hg.addColorStop(0.5, 'rgba(66,214,255,.34)');
+    hg.addColorStop(1, 'rgba(20,90,130,0)');
+    ctx.fillStyle = hg; ctx.fillRect(0, s * 0.43, s, s * 0.14);
+  }, 1, 1, true);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 32),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
+  dome.renderOrder = -10;
+  scene.add(dome);
+  scene.background = null;
+  scene.fog = new THREE.FogExp2(0x0c1720, 0.0072);
+
+  /* ── 轨道环巨构 ── */
+  scifiRings = new THREE.Group();
+  const rMat = new THREE.MeshBasicMaterial({ color: 0x2f7e9d, transparent: true, opacity: 0.30, fog: false });
+  const rMat2 = new THREE.MeshBasicMaterial({ color: 0x6fb8d8, transparent: true, opacity: 0.26, fog: false });
+  const big = new THREE.Mesh(new THREE.TorusGeometry(238, 3.6, 6, 96), rMat);
+  const big2 = new THREE.Mesh(new THREE.TorusGeometry(196, 1.1, 5, 96), rMat2);
+  big.rotation.set(1.22, 0.2, 0.34); big2.rotation.set(1.28, 0.2, 0.34);
+  scifiRings.add(big); scifiRings.add(big2);
+  // 轨道环上的节点舱
+  for (let i = 0; i < 7; i++) {
+    const a = i / 7 * Math.PI * 2;
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(9, 4, 16), new THREE.MeshBasicMaterial({ color: 0x2b4c5c, fog: false }));
+    pod.position.set(Math.cos(a) * 238, Math.sin(a) * 238, 0);
+    pod.rotation.z = a;
+    const win = new THREE.Mesh(new THREE.BoxGeometry(9.4, 1.0, 12), new THREE.MeshBasicMaterial({ color: 0x7fe6ff, fog: false }));
+    win.position.copy(pod.position); win.rotation.copy(pod.rotation);
+    scifiRings.add(pod); scifiRings.add(win);
+  }
+  scifiRings.position.set(0, 105, -70);
+  scene.add(scifiRings);
+
+  /* ── 中央全息投射台 ── */
+  const holo = new THREE.Group();
+  const padBase = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.9, 0.32, 40), MAT.alloyDark);
+  padBase.position.y = 0.16; padBase.receiveShadow = true; holo.add(padBase);
+  const padRing = new THREE.Mesh(new THREE.TorusGeometry(3.62, 0.075, 8, 60), MAT.emissiveCyan);
+  padRing.rotation.x = Math.PI / 2; padRing.position.y = 0.32; holo.add(padRing);
+  const padDisc = new THREE.Mesh(new THREE.CircleGeometry(3.4, 48), MAT.holo);
+  padDisc.rotation.x = -Math.PI / 2; padDisc.position.y = 0.335; holo.add(padDisc);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 2.9, 7.0, 28, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x2fd8ff, transparent: true, opacity: 0.075, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  beam.position.y = 3.8; holo.add(beam);
+  const haloGeo = new THREE.TorusGeometry(1.5, 0.028, 6, 48);
+  for (let i = 0; i < 3; i++) {
+    const h = new THREE.Mesh(haloGeo, MAT.holo);
+    h.rotation.x = Math.PI / 2 + (i - 1) * 0.30;
+    h.position.y = 3.2 + i * 0.55;
+    h.userData.spin = 0.35 + i * 0.22;
+    holo.add(h);
+  }
+  scene.add(holo);
+  scene.userData.holoRings = holo.children.filter(c => c.userData.spin);
+
+  /* ── 地面能量环与辐射光带 ── */
+  const floorRing = new THREE.Mesh(new THREE.TorusGeometry(13, 0.075, 6, 96), MAT.holo);
+  floorRing.rotation.x = -Math.PI / 2; floorRing.position.y = 0.018; scene.add(floorRing);
+  const floorRing2 = new THREE.Mesh(new THREE.TorusGeometry(26, 0.055, 6, 120), MAT.holo);
+  floorRing2.rotation.x = -Math.PI / 2; floorRing2.position.y = 0.016; scene.add(floorRing2);
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2;
+    const spoke = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 13), MAT.holo);
+    spoke.rotation.x = -Math.PI / 2; spoke.rotation.z = -a;
+    spoke.position.set(Math.cos(a) * 6.5, 0.015, Math.sin(a) * 6.5);
+    scene.add(spoke);
+  }
+
+  /* ── 围墙发光带 + 竖直光柱 ── */
+  for (const sx of [-1, 1]) {
+    const inZ = sx * (W - 0.78);      // 墙内表面
+    const inX = sx * (W - 0.78);
+    const gx = new THREE.Mesh(new THREE.BoxGeometry(W * 2, 0.11, 0.14), MAT.emissiveCyan);
+    gx.position.set(0, 3.02, inZ); scene.add(gx);
+    const gz = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, W * 2), MAT.emissiveCyan);
+    gz.position.set(inX, 3.02, 0); scene.add(gz);
+    const gx2 = new THREE.Mesh(new THREE.BoxGeometry(W * 2, 0.08, 0.12), MAT.holo);
+    gx2.position.set(0, 5.40, sx * (W - 0.72)); scene.add(gx2);
+    const gz2 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, W * 2), MAT.holo);
+    gz2.position.set(sx * (W - 0.72), 5.40, 0); scene.add(gz2);
+  }
+  // 墙角塔
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.44, 11, 8), MAT.alloyTrim);
+    t.position.set(sx * (W - 1.2), 5.5, sz * (W - 1.2)); t.castShadow = true; scene.add(t);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.5, 8), MAT.emissiveCyan);
+    cap.position.set(sx * (W - 1.2), 11.1, sz * (W - 1.2)); scene.add(cap);
+    const gl = new THREE.Sprite(glowMat || new THREE.SpriteMaterial({ color: 0x9fe8ff }));
+    if (glowMat) { gl.material = glowMat; }
+    gl.scale.set(3.2, 3.2, 1);
+    gl.position.set(sx * (W - 1.2), 11.2, sz * (W - 1.2)); scene.add(gl);
+  }
+
+  /* ── 墙面全息告示牌 ── */
+  const bbTex = canvasTex(512, (ctx, s) => {
+    ctx.fillStyle = 'rgba(3,16,24,.94)'; ctx.fillRect(0, 0, s, s);
+    ctx.strokeStyle = 'rgba(60,200,240,.22)'; ctx.lineWidth = 1;
+    for (let i = 0; i <= 16; i++) {
+      const p2 = i * s / 16;
+      ctx.beginPath(); ctx.moveTo(p2, 0); ctx.lineTo(p2, s);
+      ctx.moveTo(0, p2); ctx.lineTo(s, p2); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(120,240,255,.8)'; ctx.lineWidth = 4;
+    ctx.strokeRect(16, 16, s - 32, s - 32);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#8ff2ff'; ctx.font = 'bold 58px monospace';
+    ctx.fillText('SECTOR 07', s / 2, 150);
+    ctx.fillStyle = '#ff9a3c'; ctx.font = 'bold 26px monospace';
+    ctx.fillText('LIVE FIRE ZONE', s / 2, 200);
+    ctx.fillStyle = 'rgba(170,238,255,.85)'; ctx.font = '19px monospace';
+    ctx.fillText('UNAUTHORIZED UNITS WILL BE', s / 2, 300);
+    ctx.fillText('TERMINATED ON SIGHT', s / 2, 330);
+    for (let i = 0; i < 26; i++) {
+      const w2 = 4 + Math.random() * 16;
+      ctx.fillStyle = i % 3 ? 'rgba(120,235,255,.75)' : 'rgba(255,150,60,.8)';
+      ctx.fillRect(40 + i * 17, 400, w2 - 4, 40);
+    }
+    ctx.fillStyle = 'rgba(150,230,255,.55)'; ctx.font = '16px monospace';
+    ctx.fillText('// ORBITAL DEFENSE GRID // 00' + (Math.random() * 90 | 0), s / 2, 470);
+  }, 1, 1, true);
+  const bbMat = new THREE.MeshBasicMaterial({
+    map: bbTex, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide,
+  });
+  for (const [x, z, ry] of [[0, -W + 0.78, 0], [0, W - 0.78, Math.PI], [-W + 0.68, 0, Math.PI / 2], [W - 0.68, 0, -Math.PI / 2]]) {
+    const bb = new THREE.Mesh(new THREE.PlaneGeometry(13, 3.0), bbMat);
+    bb.position.set(x, 3.85, z); bb.rotation.y = ry; scene.add(bb);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.16, 0.2), MAT.alloyTrim);
+    frame.position.set(x, 2.28, z); frame.rotation.y = ry; scene.add(frame);
+    const frame2 = frame.clone(); frame2.position.y = 5.42; scene.add(frame2);
+  }
+
+  /* ── 反应堆塔（场地地标） ── */
+  const reactor = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 6.4, 42, 24), MAT.alloyDark);
+  core.position.y = 21; reactor.add(core);
+  for (let i = 0; i < 7; i++) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(5.6 - i * 0.12, 0.22, 6, 40), MAT.emissiveCyan);
+    band.rotation.x = Math.PI / 2; band.position.y = 4 + i * 5.6; reactor.add(band);
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2;
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.35, 38, 0.35), MAT.emissiveCyan);
+    strip.position.set(Math.cos(a) * 5.9, 21, Math.sin(a) * 5.9); reactor.add(strip);
+  }
+  const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 2.6, 16, 12), MAT.alloyTrim);
+  spire.position.y = 50; reactor.add(spire);
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), MAT.emissiveCyan);
+  tip.position.y = 58; reactor.add(tip);
+  reactor.position.set(-16, 0, -96);
+  scene.add(reactor);
+  const rGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMat ? glowMat.map : null, color: 0x9fe8ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  rGlow.scale.set(26, 26, 1); rGlow.position.set(-16, 58, -96); scene.add(rGlow);
+
+  /* ── 场地内能量柱 ── */
+  for (const [x, z] of [[-22, -22], [22, -22], [-22, 22], [22, 22]]) {
+    const py = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.52, 7.2, 10), MAT.alloyTrim);
+    py.position.set(x, 3.6, z); py.castShadow = true; scene.add(py);
+    for (let i = 0; i < 3; i++) {
+      const rg = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 6, 20), MAT.holo);
+      rg.rotation.x = Math.PI / 2; rg.position.set(x, 2.4 + i * 1.6, z); scene.add(rg);
+    }
+    colliders.push({ minX: x - 0.5, maxX: x + 0.5, minZ: z - 0.5, maxZ: z + 0.5, h: 7.2 });
+  }
+
+  /* ── 远景浮空平台 ── */
+  for (const [x, y, z, s2] of [[-90, 46, -150, 1], [120, 62, -170, 1.4], [-160, 34, 60, 0.9], [80, 52, 150, 1.2]]) {
+    const plat = new THREE.Mesh(new THREE.BoxGeometry(26 * s2, 3.2, 26 * s2), new THREE.MeshBasicMaterial({ color: 0x101a22, fog: false }));
+    plat.position.set(x, y, z); scene.add(plat);
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(26.4 * s2, 0.5, 26.4 * s2), new THREE.MeshBasicMaterial({ color: 0x2a6f88, fog: false }));
+    lip.position.set(x, y + 1.7, z); scene.add(lip);
+    const lg = new THREE.Mesh(new THREE.BoxGeometry(20 * s2, 0.45, 0.5), new THREE.MeshBasicMaterial({ color: 0x9fe8ff, fog: false }));
+    lg.position.set(x, y - 1.8, z + 13 * s2); scene.add(lg);
+  }
+}
+
+/* 场景动态元素 */
+function updateScifi(dt) {
+  if (scifiRings) scifiRings.rotation.y += dt * 0.012;
+  const hr = scene.userData.holoRings;
+  if (hr) for (const h of hr) { h.rotation.z += dt * h.userData.spin; }
+}
+
 /* ===================== 灯光 ===================== */
-const sun = new THREE.DirectionalLight(0xffe6c2, 1.6);
+const sun = new THREE.DirectionalLight(0xffe6c2, 1.85);
 sun.position.set(28, 42, 18);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -688,7 +1021,7 @@ sun.shadow.normalBias = 0.02;
 scene.add(sun);
 scene.add(sun.target);
 
-const hemi = new THREE.HemisphereLight(0x86b7d8, 0x2a2620, 0.22);
+const hemi = new THREE.HemisphereLight(0x9ccfe8, 0x18222c, 0.34);
 scene.add(hemi);
 
 /* ===================== 音频 ===================== */
@@ -1439,13 +1772,22 @@ function updatePlayer(dt) {
     vmTmp.z *= 0.30 + 0.70 * pull;
     vmTmp.x *= 0.65 + 0.35 * pull;
     vmTmp.y += (1 - pull) * 0.04;
+    // 换弹：整枪下压、收向身体中间，最后抬回
+    let reloadDip = 0;
+    if (st.reloading) {
+      const p = Math.min(1, Math.max(0, 1 - st.rt / (st.rdur || 1)));
+      reloadDip = Math.min(1, p * 6) * (1 - Math.max(0, (p - 0.86) / 0.14));
+      vmTmp.y += 0.050 * reloadDip;
+      vmTmp.x -= 0.040 * reloadDip;
+      vmTmp.z += 0.030 * reloadDip;
+    }
     vmRoot.position.lerp(vmTmp, Math.min(1, dt * 14));
-    vmRoot.rotation.x = st.recoil * 0.11 + Math.sin(bobT * 0.5) * 0.004 + (1 - pull) * 0.10;
+    vmRoot.rotation.x = st.recoil * 0.11 + Math.sin(bobT * 0.5) * 0.004 + (1 - pull) * 0.10 + reloadDip * 0.09;
     vmRoot.rotation.z = ads ? 0 : Math.sin(bobT * 0.5) * 0.006;
     // 摆头
     swayX += (-mouseDX * 0.00055 - swayX) * Math.min(1, dt * 9);
     swayY += (mouseDY * 0.00055 - swayY) * Math.min(1, dt * 9);
-    vmRoot.rotation.y = swayX * 1.6;
+    vmRoot.rotation.y = swayX * 1.6 + 0.06;   // 基础偏转：枪托甩到画面右下、枪口收向准心
   }
   mouseDX *= 0.88; mouseDY *= 0.88;
 }
@@ -1463,7 +1805,8 @@ function currentWeaponState() { return wState[curIdx]; }
 function startReload() {
   const st = currentWeaponState(), w = WEAPONS[curIdx];
   if (st.reloading || st.mag >= w.magSize || st.reserve <= 0) return;
-  st.reloading = true; st.rt = w.id === 'sr' ? 2.4 : w.id === 'smg' ? 1.5 : 1.8;
+  st.rdur = w.id === 'sr' ? 2.6 : w.id === 'smg' ? 1.7 : 2.0;
+  st.reloading = true; st.rt = st.rdur;
   sfxClick();
   if (st.mag === 0) $('reload-hint').style.opacity = 0;
 }
@@ -1821,15 +2164,28 @@ function startGame() {
 function buildWeapons() {
   WEAPONS.forEach((w, i) => {
     const m = weaponBuilders[w.id]();
-    m.add(buildHands(w.id));
+    const hands = buildHands(w.id);
+    m.userData.leftArm = hands.userData.leftArm;
+    m.userData.rightArm = hands.userData.rightArm;
+    m.add(hands);
     m.visible = i === 0;
     m.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+    if (m.userData.mag) m.userData.mag.userData.rest = m.userData.mag.position.clone();
+    if (m.userData.bolt) m.userData.bolt.userData.restZ = m.userData.bolt.position.z;
     weaponModels[w.id] = m;
     vmRoot.add(m);
   });
-  vmRoot.scale.setScalar(0.56);
+
   vmRoot.position.copy(weaponModels.ar.userData.hipPos);
+  vmRoot.scale.setScalar(0.55);
   camera.add(vmRoot);
+  // 第一人称武器专用打光（键盘光 + 冷调补光 + 前向青色轮廓光）
+  const vmKey = new THREE.PointLight(0xfff2e0, 0.55, 2.6, 1);
+  vmKey.position.set(0.38, 0.30, 0.30); camera.add(vmKey);
+  const vmFill = new THREE.PointLight(0xbcd8ff, 0.45, 2.4, 1);
+  vmFill.position.set(-0.45, -0.10, 0.20); camera.add(vmFill);
+  const vmRim = new THREE.PointLight(0x2fd8ff, 0.7, 2.2, 1);
+  vmRim.position.set(-0.20, 0.24, -0.75); camera.add(vmRim);
 }
 
 function spawnEnemies() {
@@ -1876,10 +2232,71 @@ function animate() {
     p.needsUpdate = true;
   }
 
+  updateScifi(dt);
   drawMinimap();
 
   if (composer && !NO_POST) composer.render(dt);
   else renderer.render(scene, camera);
+}
+
+/* ── 换弹动画时间轴 ─────────────────────────────────────────────
+   0.00-0.12 抬枪压低  | 0.10-0.26 左手上弹匣  | 0.28-0.42 空弹匣掉出
+   0.46-0.60 新弹匣送入 | 0.60-0.72 左手拍实  | 0.74-0.88 拉机柄上膛
+   0.88-1.00 归位
+   ──────────────────────────────────────────────────────────── */
+function reloadPose(m, p) {
+  if (!m) return;
+  const lg = m.userData.leftArm, mg = m.userData.mag, bolt = m.userData.bolt;
+  const sm = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  const seg = (a, b) => sm((p - a) / (b - a));
+
+  // 枪身：枪口上台 + 向左手侧压枪
+  const big = seg(0.00, 0.12) * (1 - seg(0.86, 1.00));
+  m.rotation.x = 0.10 * big;
+  m.rotation.z = 0.62 * big;    // 侧倾，把弹匣井转向镜头
+  m.rotation.y = -0.05 * big;
+
+  // 左手：先到弹匣井，再到拉机柄
+  const wMag = seg(0.10, 0.26) * (1 - seg(0.60, 0.72));
+  const wBolt = seg(0.70, 0.78) * (1 - seg(0.86, 0.94));
+  if (lg) {
+    lg.position.set(
+      0.035 * wMag + 0.040 * wBolt,
+      -0.075 * wMag + 0.088 * wBolt,
+      0.265 * wMag + 0.315 * wBolt
+    );
+    lg.rotation.set(0, -0.40 * wMag - 0.18 * wBolt, 0.10 * wMag);
+  }
+
+  // 弹匣：掉出 → 空档 → 新匣推入
+  if (mg) {
+    const rest = mg.userData.rest || (mg.userData.rest = mg.position.clone());
+    const out = seg(0.28, 0.42);
+    const inn = seg(0.46, 0.60);
+    const dy = -0.30 * out + 0.30 * inn;
+    mg.position.set(rest.x + 0.01 * out, rest.y + dy, rest.z + 0.03 * out);
+    mg.rotation.x = 0.55 * out - 0.55 * inn;
+    mg.visible = !(p >= 0.425 && p < 0.462);
+  }
+
+  // 拉机柄
+  if (bolt) {
+    const r0 = bolt.userData.restZ !== void 0 ? bolt.userData.restZ : (bolt.userData.restZ = bolt.position.z);
+    const pull = seg(0.74, 0.80) * (1 - seg(0.82, 0.88));
+    bolt.position.z = r0 + 0.055 * pull;
+  }
+}
+
+function resetReloadPose(m) {
+  if (!m) return;
+  m.rotation.set(0, 0, 0);
+  const lg = m.userData.leftArm, mg = m.userData.mag, bolt = m.userData.bolt;
+  if (lg) { lg.position.set(0, 0, 0); lg.rotation.set(0, 0, 0); }
+  if (mg) {
+    if (mg.userData.rest) mg.position.copy(mg.userData.rest);
+    mg.rotation.set(0, 0, 0); mg.visible = true;
+  }
+  if (bolt && bolt.userData.restZ !== void 0) bolt.position.z = bolt.userData.restZ;
 }
 
 function updateWeaponState(dt) {
@@ -1890,13 +2307,13 @@ function updateWeaponState(dt) {
   if (st.reloading) {
     st.rt -= dt;
     const m = weaponModels[w.id];
-    if (m) m.rotation.x = -0.5 * Math.sin(Math.min(1, (1 - st.rt / 1.8)) * Math.PI);
+    if (m) reloadPose(m, Math.min(1, Math.max(0, 1 - st.rt / (st.rdur || 1))));
     if (st.rt <= 0) {
       const need = w.magSize - st.mag;
       const take = Math.min(need, st.reserve);
       st.mag += take; st.reserve -= take;
       st.reloading = false;
-      if (m) m.rotation.x = 0;
+      resetReloadPose(m);
       updateAmmoHUD();
     }
   }
@@ -1921,6 +2338,7 @@ window.__SP = { THREE, scene, camera, renderer, enemies, weaponModels, vmRoot, s
   get composer(){return composer;}, get bloom(){return bloomPass;}, sun, hemi, MAT,
   player, keys, updatePlayer, damagePlayer, colliders, collideXZ,
   get locked() { return locked; }, set locked(v) { locked = v; },
-  get started() { return started; }, set started(v) { started = v; } };
+  get started() { return started; }, set started(v) { started = v; },
+  startReload, reloadPose, resetReloadPose, updateWeaponState, wState };
 
 })();
