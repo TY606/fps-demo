@@ -839,15 +839,15 @@ class Enemy {
         });
         if (this.actions.Idle) { this.actions.Idle.play(); this.curAnim = 'Idle'; }
       }
-      // 手持枪械（简化步枪，挂在胸前）
+      // 手持枪械：直接挂到模型骨骼根上，用模型本地坐标系（前向 -Z，枪口天然朝前）
       const gun = buildEnemyGun();
-      gun.position.set(0.12, 1.25 * s, 0.28);
-      gun.rotation.set(0, Math.PI, 0);   // 枪口朝 group 前方
-      gun.scale.setScalar(1.2);
+      gun.position.set(0.02, 1.30, -0.235);
+      gun.rotation.set(0, 0, 0);
+      gun.scale.setScalar(1.08);
       this.gun = gun;
-      this.group.add(gun);
+      this.model.add(gun);
       this.gunTip = new THREE.Object3D();
-      this.gunTip.position.set(0, 0.02, -0.72);
+      this.gunTip.position.set(0, 0.012, -0.60);
       gun.add(this.gunTip);
     } else {
       // 回退：胶囊体
@@ -888,54 +888,39 @@ class Enemy {
   applyCombatPose(dt) {
     const B = this.bones;
     if (!B || !B.RightArm) return;
-    // 动画每帧都会把骨骼写回跑姿，这里必须整帧覆盖（k=1），
-    // 否则只会和跑姿做 19% 的混合，永远到不了持枪姿势
-    const k = 1;
     const rk = this.recoilKick || 0;
     const hit = this.hitT > 0 ? Math.min(1, this.hitT / 0.28) : 0;
-    const lerp = (b, x, y, z) => {
+    const set = (b, v, dx, dy, dz) => {
       if (!b) return;
-      b.rotation.x += (x - b.rotation.x) * k;
-      b.rotation.y += (y - b.rotation.y) * k;
-      b.rotation.z += (z - b.rotation.z) * k;
+      b.rotation.set(v[0] + (dx || 0), v[1] + (dy || 0), v[2] + (dz || 0));
     };
-    // 右臂：握把位（IK 解算值），后坐时上抬，中弹时被带偏
-    lerp(B.RightArm, -3.267 + rk * 0.30 + hit * 0.26, 0.844 - hit * 0.16, -1.041);
-    lerp(B.RightForeArm, -1.817 - rk * 0.26 + hit * 0.18, 0, 0);
-    // 左臂：托护木（IK 解算值）
-    lerp(B.LeftArm, -1.533 + rk * 0.18 - hit * 0.14, -2.206 + hit * 0.12, 0.265);
-    lerp(B.LeftForeArm, -0.029 - hit * 0.10, 0, 0);
-    // 躯干：射击后仰 + 中弹后折、拧身
-    lerp(B.Spine2, 0.05 - rk * 0.10 + hit * 0.34, -0.10 + hit * 0.26, 0);
-    if (B.Spine1) lerp(B.Spine1, -hit * 0.13, hit * 0.20, 0);
-    lerp(B.Head, -0.03 + rk * 0.05 - hit * 0.26, 0.10 - hit * 0.18, 0);
-    // 整身一顿（明显的受击反应）
+    set(B.Spine2, COMBAT_POSE.Spine2, -rk * 0.08 + hit * 0.30, hit * 0.24, 0);
+    set(B.Spine1, COMBAT_POSE.Spine1, -hit * 0.13, hit * 0.20, 0);
+    set(B.Head, COMBAT_POSE.Head, rk * 0.05 - hit * 0.24, -hit * 0.18, 0);
     if (this.model) this.model.position.y = -hit * 0.075;
     if (this.hitT > 0) this.hitT -= dt;
     if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
   }
 
-  /* 枪械跟随双手：每帧按左右手骨骼重算位置与朝向，永远握在手里 */
-  alignGun() {
-    if (!this.bones || !this.gun || !this.bones.LeftHand || !this.bones.RightHand) return;
-    this.group.updateMatrixWorld(true);
-    const rh = this.bones.RightHand.getWorldPosition(new THREE.Vector3());
-    const lh = this.bones.LeftHand.getWorldPosition(new THREE.Vector3());
-    this.group.worldToLocal(rh); this.group.worldToLocal(lh);
-    const fwd = lh.clone().sub(rh);          // 握把 → 前握把 = 枪口方向
-    if (fwd.lengthSq() < 1e-6) return;
-    fwd.normalize();
-    // 枪械局部 -Z 为枪口：让 +Z 轴对齐 -fwd，且必须是右手正交基（否则四元数解出来会翻面）
-    const zA = fwd.clone().negate();
-    const upRef = new THREE.Vector3(0, 1, 0);
-    let xA = new THREE.Vector3().crossVectors(upRef, zA);
-    if (xA.lengthSq() < 1e-4) xA.set(1, 0, 0);
-    xA.normalize();
-    const yA = new THREE.Vector3().crossVectors(zA, xA).normalize();
-    this.gun.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xA, yA, zA));
-    this.gun.position.copy(rh).addScaledVector(fwd, -0.075);
-    this.gun.position.y -= 0.025;
-    this.gun.visible = true;
+  /* 每帧把双手 IK 到枪的握把与护木上：姿势由枪决定，手臂跟着走，不会出现扭曲手腕 */
+  solveArms() {
+    const B = this.bones;
+    if (!B || !this.gun || !B.RightHand) return;
+    this.model.updateMatrixWorld(true);
+    const grip = this.gun.localToWorld(new THREE.Vector3(0, -0.055, 0.075));
+    const fore = this.gun.localToWorld(new THREE.Vector3(0, -0.005, -0.20));
+    // 身体坐标系：+X 右、+Y 上、-Z 前
+    const q = new THREE.Quaternion();
+    this.model.getWorldQuaternion(q);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    const sr = B.RightArm.getWorldPosition(new THREE.Vector3());
+    const sl = B.LeftArm.getWorldPosition(new THREE.Vector3());
+    ikArm(B.RightArm, B.RightForeArm, B.RightHand, grip,
+      sr.clone().addScaledVector(right, 0.40).addScaledVector(up, -0.55).addScaledVector(fwd, 0.10));
+    ikArm(B.LeftArm, B.LeftForeArm, B.LeftHand, fore,
+      sl.clone().addScaledVector(right, -0.55).addScaledVector(up, -0.45).addScaledVector(fwd, 0.10));
   }
 
   nearestCover() {
@@ -1076,17 +1061,33 @@ class Enemy {
       }
     }
     if (this.mixer) this.mixer.update(dt);
-    if (this.bones) { this.applyCombatPose(dt); this.alignGun(); }
+    if (this.bones) { this.applyCombatPose(dt); this.solveArms(); }
   }
 }
 
 function buildEnemyGun() {
   const g = new THREE.Group();
-  g.add(part(0.05, 0.07, 0.34, 0.006, MAT.gunMetal, 0, 0, -0.06));
-  g.add(part(0.045, 0.11, 0.06, 0.006, MAT.gunPoly, 0, -0.09, -0.02));
-  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.24, 10), MAT.gunSteel);
-  b.rotation.x = Math.PI / 2; b.position.set(0, 0.01, -0.36); g.add(b);
-  g.add(part(0.04, 0.06, 0.16, 0.006, MAT.gunPoly, 0, -0.01, 0.14));
+  // 机匣
+  g.add(part(0.052, 0.078, 0.30, 0.006, MAT.gunMetal, 0, 0, -0.02));
+  // 弹匣（向下略前倾）
+  const mag = part(0.045, 0.12, 0.062, 0.006, MAT.gunPoly, 0, -0.095, -0.03);
+  mag.rotation.x = 0.17; g.add(mag);
+  // 护木：左手抓这里
+  g.add(part(0.046, 0.058, 0.20, 0.007, MAT.gunPoly, 0, 0.004, -0.27));
+  // 枪管
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 10), MAT.gunSteel);
+  b.rotation.x = Math.PI / 2; b.position.set(0, 0.012, -0.47); g.add(b);
+  // 消焰器
+  const mz = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.05, 10), MAT.gunSteel);
+  mz.rotation.x = Math.PI / 2; mz.position.set(0, 0.012, -0.575); g.add(mz);
+  // 枪托
+  g.add(part(0.04, 0.062, 0.17, 0.008, MAT.gunPoly, 0, -0.012, 0.155));
+  // 握把
+  const gp = part(0.038, 0.092, 0.05, 0.008, MAT.gunPoly, 0, -0.062, 0.075);
+  gp.rotation.x = -0.30; g.add(gp);
+  // 机械瞄具
+  g.add(part(0.026, 0.024, 0.05, 0.004, MAT.gunSteel, 0, 0.055, -0.02));
+  g.add(part(0.022, 0.03, 0.02, 0.003, MAT.gunSteel, 0, 0.045, -0.34));
   return g;
 }
 
@@ -1108,6 +1109,47 @@ function drawHp(e) {
   ctx.fillStyle = r > 0.55 ? '#3ef08b' : r > 0.25 ? '#ffb347' : '#ff4d4d';
   ctx.fillRect(1, 1, (w - 2) * r, h - 2);
   texture.needsUpdate = true;
+}
+
+/* 持枪时的躯干姿态（手臂交给运行时 IK，见 solveArms） */
+const COMBAT_POSE = {
+  Spine2: [0.05, -0.30, 0],
+  Spine1: [0, 0, 0],
+  Head: [-0.03, 0.10, 0],
+};
+
+/* 两骨 IK：把一段骨骼链的末端精确摆到世界坐标 target 上，pole 决定肘部朝向 */
+const _ikQ = new THREE.Quaternion();
+const _ikPw = new THREE.Quaternion();
+function rotateBoneWorld(bone, fromDir, toDir, root) {
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    fromDir.clone().normalize(), toDir.clone().normalize());
+  bone.parent.getWorldQuaternion(_ikPw);
+  bone.quaternion.premultiply(_ikPw.clone().invert().multiply(q).multiply(_ikPw));
+  root.updateMatrixWorld(true);
+}
+function ikArm(upper, lower, hand, target, pole) {
+  const root = upper;
+  const S0 = upper.getWorldPosition(new THREE.Vector3());
+  const M0 = lower.getWorldPosition(new THREE.Vector3());
+  const E0 = hand.getWorldPosition(new THREE.Vector3());
+  const L1 = S0.distanceTo(M0), L2 = M0.distanceTo(E0);
+  if (L1 < 1e-4 || L2 < 1e-4) return;
+  let d = S0.distanceTo(target);
+  d = Math.min(d, (L1 + L2) * 0.999);
+  const dirTo = target.clone().sub(S0).normalize();
+  const cosA = (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d);
+  const A = Math.acos(Math.max(-1, Math.min(1, cosA)));
+  const pv = pole.clone().sub(S0);
+  pv.addScaledVector(dirTo, -pv.dot(dirTo));
+  if (pv.lengthSq() < 1e-6) pv.set(0, -1, 0);
+  pv.normalize();
+  const axis = new THREE.Vector3().crossVectors(dirTo, pv).normalize();
+  const dirU = dirTo.clone().applyAxisAngle(axis, A).normalize();
+  rotateBoneWorld(upper, M0.clone().sub(S0), dirU, hand);
+  const M2 = lower.getWorldPosition(new THREE.Vector3());
+  const E2 = hand.getWorldPosition(new THREE.Vector3());
+  rotateBoneWorld(lower, E2.clone().sub(M2), target.clone().sub(M2), hand);
 }
 
 /* 把角色推出掩体方块，消除模型穿模 */
@@ -1204,15 +1246,27 @@ function updateFX(dt) {
 }
 
 /* ===================== 玩家控制 ===================== */
-function collideXZ(px, pz, py) {
+/* 玩家碰撞：按身体半径把角色推到掩体外，和视线高度解耦（蹲下同样挡人） */
+function collideXZ(px, pz) {
+  const r = 0.38;
   for (const c of colliders) {
-    if (py < c.h) {
-      if (px > c.minX && px < c.maxX && pz > c.minZ && pz < c.maxZ) {
-        const l = px - c.minX, r = c.maxX - px, f = pz - c.minZ, b = c.maxZ - pz;
-        const m = Math.min(l, r, f, b);
-        if (m === l) px = c.minX; else if (m === r) px = c.maxX;
-        else if (m === f) pz = c.minZ; else pz = c.maxZ;
-      }
+    if (c.h < 0.45) continue;
+    const cx = THREE.MathUtils.clamp(px, c.minX, c.maxX);
+    const cz = THREE.MathUtils.clamp(pz, c.minZ, c.maxZ);
+    const dx = px - cx, dz = pz - cz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > r * r) continue;
+    if (d2 > 1e-6) {
+      const d = Math.sqrt(d2);
+      px = cx + (dx / d) * r;
+      pz = cz + (dz / d) * r;
+    } else {
+      const dl = px - c.minX, dr = c.maxX - px, db = pz - c.minZ, dt2 = c.maxZ - pz;
+      const m = Math.min(dl, dr, db, dt2);
+      if (m === dl) px = c.minX - r;
+      else if (m === dr) px = c.maxX + r;
+      else if (m === db) pz = c.minZ - r;
+      else pz = c.maxZ + r;
     }
   }
   const W = CFG.world - 1.5;
@@ -1239,7 +1293,7 @@ function updatePlayer(dt) {
   if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed * dt);
 
   let nx = player.pos.x + move.x, nz = player.pos.z + move.z;
-  [nx, nz] = collideXZ(nx, nz, player.pos.y);
+  [nx, nz] = collideXZ(nx, nz);
   player.pos.x = nx; player.pos.z = nz;
 
   // 重力 + 蹲伏视高（视线高度在站立/蹲下之间平滑过渡）
@@ -1288,8 +1342,18 @@ function updatePlayer(dt) {
     vmTmp.y += Math.sin(bobT) * bobAmt;
     vmTmp.x += Math.cos(bobT * 0.5) * bobAmt * 0.8;
     vmTmp.z += st.recoil * 0.045;
+    // 贴墙收枪：正前方 0.9m 内有墙体就把枪往回收，避免自己的枪管穿进箱体
+    camera.getWorldDirection(vmDir);
+    vmRay.set(camera.position, vmDir);
+    vmRay.far = 0.95;
+    const wallHit = vmRay.intersectObjects(worldMeshes, false);
+    const wallD = wallHit.length ? wallHit[0].distance : 9;
+    const pull = THREE.MathUtils.clamp((wallD - 0.20) / 0.70, 0, 1);
+    vmTmp.z *= 0.30 + 0.70 * pull;
+    vmTmp.x *= 0.65 + 0.35 * pull;
+    vmTmp.y += (1 - pull) * 0.04;
     vmRoot.position.lerp(vmTmp, Math.min(1, dt * 14));
-    vmRoot.rotation.x = st.recoil * 0.11 + Math.sin(bobT * 0.5) * 0.004;
+    vmRoot.rotation.x = st.recoil * 0.11 + Math.sin(bobT * 0.5) * 0.004 + (1 - pull) * 0.10;
     vmRoot.rotation.z = ads ? 0 : Math.sin(bobT * 0.5) * 0.006;
     // 摆头
     swayX += (-mouseDX * 0.00055 - swayX) * Math.min(1, dt * 9);
@@ -1299,6 +1363,8 @@ function updatePlayer(dt) {
   mouseDX *= 0.88; mouseDY *= 0.88;
 }
 const vmTmp = new THREE.Vector3();
+const vmDir = new THREE.Vector3();
+const vmRay = new THREE.Raycaster(); vmRay.near = 0.04;
 let bobT = 0, mouseDX = 0, mouseDY = 0;
 
 /* ===================== 射击 ===================== */
@@ -1764,7 +1830,7 @@ loadAssets();
 // 调试挂载（便于自动化截图/性能排查，不影响玩法）
 window.__SP = { THREE, scene, camera, renderer, enemies, weaponModels, vmRoot, startGame,
   get composer(){return composer;}, get bloom(){return bloomPass;}, sun, hemi, MAT,
-  player, keys, updatePlayer, damagePlayer,
+  player, keys, updatePlayer, damagePlayer, colliders, collideXZ,
   get locked() { return locked; }, set locked(v) { locked = v; },
   get started() { return started; }, set started(v) { started = v; } };
 
