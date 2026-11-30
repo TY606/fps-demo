@@ -776,6 +776,16 @@ const muzzleSprite = new THREE.Sprite(new THREE.SpriteMaterial({
 muzzleSprite.scale.set(0.42, 0.42, 1);
 scene.add(muzzleSprite);
 
+/* 敌人枪口火光：复用同一张贴图，单独的 sprite + 灯，避免每个敌人各点一盏灯 */
+const eFlash = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: flashTex, blending: THREE.AdditiveBlending, transparent: true,
+  depthWrite: false, opacity: 0, color: 0xffc072,
+}));
+eFlash.scale.set(0.5, 0.5, 1);
+scene.add(eFlash);
+const eFlashLight = new THREE.PointLight(0xffa040, 0, 7, 2);
+scene.add(eFlashLight);
+
 /* ===================== 敌人 ===================== */
 const enemies = [];
 const enemyHitboxes = [];
@@ -799,6 +809,8 @@ class Enemy {
     this.patrolDir = Math.random() * Math.PI * 2;
     this.patrolT = Math.random() * 2;
     this.coverTarget = null; this.coverTimer = 0;
+    this.strafeDir = Math.random() < 0.5 ? -1 : 1;
+    this.strafeT = 1.5 + Math.random() * 1.5;
     this.fireCd = 0;
     this.hitT = 0; this.recoilKick = 0;
 
@@ -829,16 +841,13 @@ class Enemy {
       this.model.traverse(o => {
         if (o.isBone) this.bones[o.name.replace('mixamorig', '')] = o;
       });
-      // 动画
-      this.mixer = new THREE.AnimationMixer(this.model);
+      // 动画：全部改为程序化驱动（步态 IK + 瞄准层），不留 Mixamo 旧 clip
+      this.gait = Math.random();
+      this.vel = new THREE.Vector3();
+      this.bobY = 0;
+      this.ankleY = 0.135 * s;
+      this.mixer = null;
       this.actions = {};
-      if (soldierClips) {
-        soldierClips.forEach(clip => {
-          const a = this.mixer.clipAction(clip);
-          this.actions[clip.name] = a;
-        });
-        if (this.actions.Idle) { this.actions.Idle.play(); this.curAnim = 'Idle'; }
-      }
       // 手持枪械：直接挂到模型骨骼根上，用模型本地坐标系（前向 -Z，枪口天然朝前）
       const gun = buildEnemyGun();
       gun.position.set(0.02, 1.30, -0.235);
@@ -897,7 +906,6 @@ class Enemy {
     set(B.Spine2, COMBAT_POSE.Spine2, -rk * 0.08 + hit * 0.30, hit * 0.24, 0);
     set(B.Spine1, COMBAT_POSE.Spine1, -hit * 0.13, hit * 0.20, 0);
     set(B.Head, COMBAT_POSE.Head, rk * 0.05 - hit * 0.24, -hit * 0.18, 0);
-    if (this.model) this.model.position.y = -hit * 0.075;
     if (this.hitT > 0) this.hitT -= dt;
     if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
   }
@@ -906,6 +914,14 @@ class Enemy {
   solveArms() {
     const B = this.bones;
     if (!B || !this.gun || !B.RightHand) return;
+    // 枪口俯仰：真正对准玩家胸口，而不是永远水平
+    if (this.alive && player.pos) {
+      const gw = this.gun.getWorldPosition(_gkA);
+      const dx = player.pos.x - gw.x, dz = player.pos.z - gw.z;
+      const dy = (player.pos.y - 0.30) - gw.y;
+      const pitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, dz) || 1), -0.35, 0.35);
+      this.gun.rotation.x += (pitch - this.gun.rotation.x) * 0.25;
+    }
     this.model.updateMatrixWorld(true);
     const grip = this.gun.localToWorld(new THREE.Vector3(0, -0.055, 0.075));
     const fore = this.gun.localToWorld(new THREE.Vector3(0, -0.005, -0.20));
@@ -921,6 +937,47 @@ class Enemy {
       sr.clone().addScaledVector(right, 0.40).addScaledVector(up, -0.55).addScaledVector(fwd, 0.10));
     ikArm(B.LeftArm, B.LeftForeArm, B.LeftHand, fore,
       sl.clone().addScaledVector(right, -0.55).addScaledVector(up, -0.45).addScaledVector(fwd, 0.10));
+  }
+
+  /* 程序化步态：支撑脚钉在地面不打滑，横移时上半身仍朝目标——这就是 strafe 的效果 */
+  solveLegs(dt) {
+    const B = this.bones;
+    if (!B || !B.LeftUpLeg || !B.RightUpLeg || !B.LeftFoot || !B.RightFoot) return;
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    const moveK = Math.min(1, sp / 0.28);
+    const stride = THREE.MathUtils.clamp(sp * 0.34, 0.18, 0.64);
+    const duty = 0.62;
+    if (sp > 0.03) this.gait = (this.gait + (sp * duty * dt) / stride) % 1;
+    const lift = stride * 0.17;
+    const ry = this.group.rotation.y;
+    const fwd = _lgFwd.set(sp > 1e-3 ? this.vel.x / sp : Math.sin(ry), 0,
+      sp > 1e-3 ? this.vel.z / sp : Math.cos(ry));
+    // 双脚肩宽必须沿"身体右向"分开；横移时若沿运动方向垂直分开，两腿会交叉
+    const bodyF = _lgBf.set(Math.sin(ry), 0, Math.cos(ry));
+    const rgt = _lgRgt.set(-bodyF.z, 0, bodyF.x);
+    for (let i = 0; i < 2; i++) {
+      const p = (this.gait + i * 0.5) % 1;
+      let f, y;
+      if (p < duty) { const u = p / duty; f = stride * (0.5 - u); y = 0; }
+      else { const u = (p - duty) / (1 - duty); f = stride * (u - 0.5); y = Math.sin(Math.PI * u) * lift; }
+      f *= moveK; y *= moveK;
+      const side = (i === 0 ? -0.135 : 0.135) * this.t.scale;
+      (_tgtLeg[i]).set(
+        this.pos.x + fwd.x * f + rgt.x * side,
+        this.ankleY + y,
+        this.pos.z + fwd.z * f + rgt.z * side);
+    }
+    // 髋部下沉 + 每步一次起伏（下沉保证腿够得着落脚点，避免直腿僵直）
+    const hit = this.hitT > 0 ? Math.min(1, this.hitT / 0.28) : 0;
+    this.bobY = -0.048 * moveK - Math.abs(Math.sin(this.gait * Math.PI * 2)) * 0.016 * moveK;
+    this.model.position.y = this.bobY - hit * 0.05;
+    this.model.updateMatrixWorld(true);
+    const faceFwd = _lgFwd2.set(Math.sin(ry), 0, Math.cos(ry));
+    const hl = B.LeftUpLeg.getWorldPosition(new THREE.Vector3());
+    const hr = B.RightUpLeg.getWorldPosition(new THREE.Vector3());
+    ikArm(B.LeftUpLeg, B.LeftLeg, B.LeftFoot, _tgtLeg[0], hl.clone().addScaledVector(faceFwd, 0.75));
+    ikArm(B.RightUpLeg, B.RightLeg, B.RightFoot, _tgtLeg[1], hr.clone().addScaledVector(faceFwd, 0.75));
+    levelFoot(B.LeftFoot, faceFwd); levelFoot(B.RightFoot, faceFwd);
   }
 
   nearestCover() {
@@ -966,7 +1023,7 @@ class Enemy {
     this.group.rotation.set(0, Math.random() * 6.28, 0);
     this.headBox.visible = true; this.bodyBox.visible = true;
     this.hpSprite.visible = true;
-    if (this.mixer && this.actions.Idle) { this.mixer.stopAllAction(); this.actions.Idle.play(); this.curAnim = 'Idle'; }
+    this.gait = Math.random(); this.vel.set(0, 0, 0);
     drawHp(this);
   }
 
@@ -978,6 +1035,13 @@ class Enemy {
     if (!hasLOS(from, to)) { this.attackCd = 0.5; return; }
     spawnTracer(from, to, 0xff7a4d);
     sfxShot('enemy');
+    // 枪口火光
+    eFlash.position.copy(from);
+    eFlash.scale.setScalar(0.38 + Math.random() * 0.16);
+    eFlash.material.opacity = 0.95;
+    eFlash.material.rotation = Math.random() * 6.28;
+    eFlashLight.position.copy(from);
+    eFlashLight.intensity = 16;
     this.fireCd = 0.1;
     this.recoilKick = 1;
     const acc = Math.max(0.14, 0.52 - dist * 0.014);
@@ -997,6 +1061,7 @@ class Enemy {
     to.y = 0;
     const dist = to.length();
     const dir = to.clone().normalize();
+    const p0x = this.pos.x, p0z = this.pos.z;
     this.attackCd -= dt;
     this.patrolT -= dt;
     this.coverTimer -= dt;
@@ -1018,10 +1083,22 @@ class Enemy {
         }
       } else this.state = 'chase';
     } else if (this.state === 'chase') {
-      if (dist > 9) {
+      if (dist > 12) {
         this.pos.addScaledVector(dir, this.t.speed * dt); moving = true;
       } else if (dist < 4) {
-        this.pos.addScaledVector(dir, -this.t.speed * 0.65 * dt); moving = true;
+        this.pos.addScaledVector(dir, -this.t.speed * 0.75 * dt); moving = true;
+      } else {
+        // 交战距离内做横向绕走（strafe）：上身始终锁定玩家，脚在侧向移动
+        this.strafeT -= dt;
+        if (this.strafeT <= 0) {
+          this.strafeDir = -this.strafeDir;
+          this.strafeT = 1.5 + Math.random() * 1.8;
+        }
+        const perp = _stPerp.set(-dir.z, 0, dir.x);
+        this.pos.addScaledVector(perp, this.strafeDir * this.t.speed * 0.9 * dt);
+        if (dist > 9.5) this.pos.addScaledVector(dir, this.t.speed * 0.45 * dt);
+        else if (dist < 5.5) this.pos.addScaledVector(dir, -this.t.speed * 0.45 * dt);
+        moving = true;
       }
       this.group.rotation.y = Math.atan2(dir.x, dir.z);
       if (dist < this.t.range && this.attackCd <= 0 && this.fireCd <= 0) {
@@ -1049,19 +1126,13 @@ class Enemy {
     this.group.position.z = this.pos.z;
     this.fireCd -= dt;
 
-    // 动画切换
-    if (this.actions && this.actions.Idle) {
-      const want = moving ? 'Run' : 'Idle';
-      if (this.curAnim !== want && this.actions[want]) {
-        const prev = this.actions[this.curAnim];
-        const next = this.actions[want];
-        next.reset().play();
-        if (prev) prev.crossFadeTo(next, 0.25, false);
-        this.curAnim = want;
-      }
+    // 动画：程序化驱动
+    if (this.bones) {
+      this.vel.set((this.pos.x - p0x) / Math.max(dt, 1e-4), 0, (this.pos.z - p0z) / Math.max(dt, 1e-4));
+      this.applyCombatPose(dt);
+      this.solveLegs(dt);
+      this.solveArms();
     }
-    if (this.mixer) this.mixer.update(dt);
-    if (this.bones) { this.applyCombatPose(dt); this.solveArms(); }
   }
 }
 
@@ -1150,6 +1221,22 @@ function ikArm(upper, lower, hand, target, pole) {
   const M2 = lower.getWorldPosition(new THREE.Vector3());
   const E2 = hand.getWorldPosition(new THREE.Vector3());
   rotateBoneWorld(lower, E2.clone().sub(M2), target.clone().sub(M2), hand);
+}
+
+/* 脚掌摆平：把脚骨的"脚尖方向"世界朝向对齐到水平前方 */
+const _lgFwd = new THREE.Vector3();
+const _lgRgt = new THREE.Vector3();
+const _lgFwd2 = new THREE.Vector3();
+const _lgBf = new THREE.Vector3();
+const _stPerp = new THREE.Vector3();
+const _tgtLeg = [new THREE.Vector3(), new THREE.Vector3()];
+const _gkA = new THREE.Vector3();
+function levelFoot(foot, wantDir) {
+  if (!foot) return;
+  const yAx = new THREE.Vector3(0, 1, 0)
+    .applyQuaternion(foot.getWorldQuaternion(new THREE.Quaternion())).normalize();
+  if (yAx.dot(wantDir) > 0.999) return;
+  rotateBoneWorld(foot, yAx, wantDir, foot);
 }
 
 /* 把角色推出掩体方块，消除模型穿模 */
@@ -1773,6 +1860,8 @@ function animate() {
     muzzleSprite.material.opacity = Math.max(0, muzzleSprite.material.opacity - dt * 18);
   }
   muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 420);
+  if (eFlash.material.opacity > 0) eFlash.material.opacity = Math.max(0, eFlash.material.opacity - dt * 20);
+  eFlashLight.intensity = Math.max(0, eFlashLight.intensity - dt * 320);
 
   // 尘埃
   const dust = scene.userData.dust;
