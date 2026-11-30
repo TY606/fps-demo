@@ -24,11 +24,13 @@ python3 -m http.server 8080
 | `鼠标` | 视角 | `右键` | 机瞄（ADS） |
 | `Shift` | 冲刺 | `R` | 换弹 |
 | `空格` | 跳跃 | `1 2 3 / 滚轮` | 切换武器 |
+| `C` | 蹲下（降低视高、减速） | — | — |
 
 ## 三、技术要点
 
 - **渲染管线**：`WebGLRenderer`（sRGB 输出 + ACES Filmic 色调映射）→ `EffectComposer` → `RenderPass` + `UnrealBloomPass`。用 `PMREMGenerator` 把 HDRI 卷积成环境贴图，为金属材质提供真实反射。
 - **人物**：`Soldier.glb`（glTF 2.0，PBR 贴图 + Mixamo 骨骼），含 Idle / Walk / Run 动画，`AnimationMixer` 驱动；按包围盒归一化到 1.8m 身高。
+- **敌人 AI**：巡逻 / 追击 / 掩体三态状态机；腿部动画由 `Run`、`Idle` 片段驱动，上半身每帧程序化覆盖为持枪瞄准姿势（含开火后坐与受击抖动），枪械按双手骨骼位置自动对位。开火前做视线射线检测，玩家进掩体后不再被隔墙命中。
 - **命中判定**：不在 `SkinnedMesh` 上做射线（需每帧骨骼更新，开销大），而是在敌人 `group` 上挂不可见的头部球体 / 躯干盒体 hitbox，`Raycaster` 直接命中，头部击杀。
 - **枪械**：无合适 CC0 写实枪模，改用**程序化硬表面建模**——`ExtrudeGeometry` + 圆角矩形 Shape 做倒角件，每把枪 20~30 个零件（机匣 / 护木 / 散热孔 / 枪管 / 制退器 / 弯曲弹匣 / 握把 / 枪托 / 导轨齿 / 光学镜 / 拉栓 / 脚架），配合 `metalness≈0.95` 与 HDRI 反射出金属质感。
 - **贴图**：地面 / 金属墙板的漫反射、法线、粗糙度全部由 Canvas 程序化生成；法线贴图从灰度高度图用 Sobel 算子生成，零外部图片依赖。

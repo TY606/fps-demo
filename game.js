@@ -11,6 +11,7 @@ const $ = id => document.getElementById(id);
 const CFG = {
   world: 46,
   playerHeight: 1.7,
+  crouchHeight: 1.0,
   walkSpeed: 5.6,
   sprintSpeed: 9.0,
   jumpVel: 7.2,
@@ -602,7 +603,9 @@ const player = {
   yaw: Math.PI, pitch: 0,
   vy: 0, onGround: true,
   hp: 100, alive: true,
+  crouch: false,
 };
+let lastHurtT = -999, regenAcc = 0;
 const keys = {};
 let locked = false, started = false, dead = false;
 let kills = 0, score = 0, shotsFired = 0, shotsHit = 0;
@@ -637,9 +640,9 @@ const enemies = [];
 const enemyHitboxes = [];
 let soldierProto = null, soldierClips = null;
 const TYPES = {
-  rifle: { hp: 100, speed: 2.05, dmg: 8, cd: 1.25, range: 26, scale: 1.0, tint: 0xffffff },
-  smg: { hp: 75, speed: 2.75, dmg: 5, cd: 0.80, range: 17, scale: 0.94, tint: 0xbfd8ff },
-  heavy: { hp: 185, speed: 1.45, dmg: 12, cd: 1.7, range: 24, scale: 1.12, tint: 0xffc2a8 },
+  rifle: { hp: 100, speed: 2.05, dmg: 7, cd: 1.7, range: 24, scale: 1.0, tint: 0xffffff },
+  smg: { hp: 75, speed: 2.75, dmg: 4, cd: 1.1, range: 15, scale: 0.94, tint: 0xbfd8ff },
+  heavy: { hp: 185, speed: 1.45, dmg: 11, cd: 2.2, range: 22, scale: 1.12, tint: 0xffc2a8 },
 };
 
 class Enemy {
@@ -677,6 +680,13 @@ class Enemy {
         }
       });
       this.group.add(this.model);
+      // 模型原生朝向为 -Z，翻转 180° 与 group 的 +Z 前向对齐（否则会倒着跑）
+      this.model.rotation.y = Math.PI;
+      // 骨骼索引（去掉 mixamorig 前缀）
+      this.bones = {};
+      this.model.traverse(o => {
+        if (o.isBone) this.bones[o.name.replace('mixamorig', '')] = o;
+      });
       // 动画
       this.mixer = new THREE.AnimationMixer(this.model);
       this.actions = {};
@@ -689,9 +699,10 @@ class Enemy {
       }
       // 手持枪械（简化步枪，挂在胸前）
       const gun = buildEnemyGun();
-      gun.position.set(0.16, 1.18 * s, 0.20);
-      gun.rotation.set(0, -0.25, 0);
-      gun.scale.setScalar(0.95);
+      gun.position.set(0.12, 1.25 * s, 0.28);
+      gun.rotation.set(0, Math.PI, 0);   // 枪口朝 group 前方
+      gun.scale.setScalar(1.2);
+      this.gun = gun;
       this.group.add(gun);
       this.gunTip = new THREE.Object3D();
       this.gunTip.position.set(0, 0.02, -0.72);
@@ -731,6 +742,44 @@ class Enemy {
     drawHp(this);
   }
 
+  /* 战斗姿态：混音器跑腿部动画，上部躯干每帧覆盖为持枪瞄准姿势 */
+  applyCombatPose(dt) {
+    const B = this.bones;
+    if (!B || !B.RightArm) return;
+    const k = Math.min(1, dt * 12);
+    const rk = this.recoilKick || 0;
+    const hit = this.hitT > 0 ? this.hitT / 0.18 : 0;
+    const lerp = (b, x, y, z) => {
+      if (!b) return;
+      b.rotation.x += (x - b.rotation.x) * k;
+      b.rotation.y += (y - b.rotation.y) * k;
+      b.rotation.z += (z - b.rotation.z) * k;
+    };
+    // 右臂：握把，后坐时上抬
+    lerp(B.RightArm, -1.00 + rk * 0.35, 0.15, -0.52);
+    lerp(B.RightForeArm, -1.42 - rk * 0.25, 0, 0);
+    // 左臂：托护木
+    lerp(B.LeftArm, -1.14 + rk * 0.18, -0.10, 0.50);
+    lerp(B.LeftForeArm, -1.50, 0, 0);
+    // 躯干随射击轻微后仰
+    lerp(B.Spine2, 0.05 - rk * 0.10 + hit * 0.18, -0.10, 0);
+    lerp(B.Head, -0.03 + rk * 0.05 - hit * 0.10, 0.10, 0);
+    if (this.hitT > 0) this.hitT -= dt;
+    if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
+  }
+
+  /* 把枪械吸附到双手之间（姿势固定，只需算一次） */
+  alignGun() {
+    if (this.gunAligned || !this.bones || !this.gun || !this.bones.LeftHand) return;
+    this.group.updateMatrixWorld(true);
+    const lh = this.bones.LeftHand.getWorldPosition(new THREE.Vector3());
+    const rh = this.bones.RightHand.getWorldPosition(new THREE.Vector3());
+    this.group.worldToLocal(lh); this.group.worldToLocal(rh);
+    const mid = lh.add(rh).multiplyScalar(0.5);
+    this.gun.position.set(mid.x, mid.y + 0.02, mid.z + 0.16);
+    this.gunAligned = true;
+  }
+
   nearestCover() {
     let best = null, bd = 1e9;
     for (const p of coverPoints) {
@@ -743,6 +792,7 @@ class Enemy {
   takeDamage(dmg, part) {
     if (!this.alive) return;
     this.hp -= dmg; this.lastHead = part === 'head';
+    this.hitT = 0.18;
     drawHp(this);
     if (this.hp <= 0) { this.die(); return; }
     // 受击后撤退找掩体
@@ -781,11 +831,14 @@ class Enemy {
     const from = this.gunTip ? this.gunTip.getWorldPosition(new THREE.Vector3())
       : this.pos.clone().setY(1.2);
     const to = player.pos.clone();
+    // 视线遮挡判定：玩家躲在掩体后不会再被隔墙点名
+    if (!hasLOS(from, to)) { this.attackCd = 0.5; return; }
     spawnTracer(from, to, 0xff7a4d);
     sfxShot('enemy');
     this.fireCd = 0.1;
-    const acc = Math.max(0.18, 0.66 - dist * 0.016);
-    if (Math.random() < acc) damagePlayer(this.t.dmg);
+    this.recoilKick = 1;
+    const acc = Math.max(0.14, 0.52 - dist * 0.014);
+    if (Math.random() < acc) damagePlayer(this.t.dmg * (dist > 18 ? 0.7 : 1));
   }
 
   update(dt) {
@@ -862,6 +915,7 @@ class Enemy {
       }
     }
     if (this.mixer) this.mixer.update(dt);
+    if (this.bones) { this.applyCombatPose(dt); this.alignGun(); }
   }
 }
 
@@ -893,6 +947,17 @@ function drawHp(e) {
   ctx.fillStyle = r > 0.55 ? '#3ef08b' : r > 0.25 ? '#ffb347' : '#ff4d4d';
   ctx.fillRect(1, 1, (w - 2) * r, h - 2);
   texture.needsUpdate = true;
+}
+
+/* 视线检测：枪口 → 玩家，中间被场景遮挡即视为无视线 */
+const losRay = new THREE.Raycaster();
+function hasLOS(from, to) {
+  const dir = to.clone().sub(from);
+  const dist = dir.length();
+  if (dist < 0.5) return true;
+  losRay.set(from, dir.normalize());
+  losRay.near = 0.2; losRay.far = dist - 0.35;
+  return losRay.intersectObjects(worldMeshes, false).length === 0;
 }
 
 /* ===================== 特效 ===================== */
@@ -982,19 +1047,33 @@ function updatePlayer(dt) {
   if (keys.KeyS) move.sub(fwd);
   if (keys.KeyD) move.add(right);
   if (keys.KeyA) move.sub(right);
-  const sprinting = (keys.ShiftLeft || keys.ShiftRight) && !ads;
-  const speed = (ads ? CFG.walkSpeed * 0.55 : sprinting ? CFG.sprintSpeed : CFG.walkSpeed);
+  const crouching = player.crouch;
+  const sprinting = (keys.ShiftLeft || keys.ShiftRight) && !ads && !crouching;
+  const speed = crouching ? 2.7 : (ads ? CFG.walkSpeed * 0.55 : sprinting ? CFG.sprintSpeed : CFG.walkSpeed);
   if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed * dt);
 
   let nx = player.pos.x + move.x, nz = player.pos.z + move.z;
   [nx, nz] = collideXZ(nx, nz, player.pos.y);
   player.pos.x = nx; player.pos.z = nz;
 
-  // 重力
-  player.vy -= CFG.gravity * dt;
-  player.pos.y += player.vy * dt;
-  if (player.pos.y <= CFG.playerHeight) { player.pos.y = CFG.playerHeight; player.vy = 0; player.onGround = true; }
-  if (keys.Space && player.onGround) { player.vy = CFG.jumpVel; player.onGround = false; }
+  // 重力 + 蹲伏视高（视线高度在站立/蹲下之间平滑过渡）
+  const eyeH = crouching ? CFG.crouchHeight : CFG.playerHeight;
+  if (keys.Space && player.onGround && !crouching) { player.vy = CFG.jumpVel; player.onGround = false; }
+  if (!player.onGround) {
+    player.vy -= CFG.gravity * dt;
+    player.pos.y += player.vy * dt;
+    if (player.pos.y <= eyeH) { player.pos.y = eyeH; player.vy = 0; player.onGround = true; }
+  } else {
+    player.vy = 0;
+    player.pos.y += (eyeH - player.pos.y) * Math.min(1, dt * 11);
+  }
+
+  // 脱战回血（6 秒未受伤开始缓慢恢复）
+  if (performance.now() - lastHurtT > 6000 && player.hp < 100) {
+    player.hp = Math.min(100, player.hp + 9 * dt);
+    $('hp-num').textContent = Math.round(player.hp);
+    $('hp-fill').style.width = player.hp + '%';
+  }
 
   camera.position.copy(player.pos);
   camera.rotation.set(0, 0, 0);
@@ -1126,6 +1205,7 @@ function showHitmark(head) {
 
 function damagePlayer(d) {
   if (!player.alive) return;
+  lastHurtT = performance.now();
   player.hp -= d;
   sfxHurt();
   $('vignette').style.opacity = Math.min(1, 0.35 + d * 0.045);
@@ -1235,6 +1315,7 @@ function drawMinimap() {
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
+  if (e.code === 'KeyC' && locked) player.crouch = !player.crouch;
   if (e.code === 'Digit1') switchWeapon(0);
   if (e.code === 'Digit2') switchWeapon(1);
   if (e.code === 'Digit3') switchWeapon(2);
@@ -1494,6 +1575,7 @@ loadAssets();
 // 调试挂载（便于自动化截图/性能排查，不影响玩法）
 window.__SP = { THREE, scene, camera, renderer, enemies, weaponModels, vmRoot, startGame,
   get composer(){return composer;}, get bloom(){return bloomPass;}, sun, hemi, MAT,
+  player, keys, updatePlayer, damagePlayer,
   get locked() { return locked; }, set locked(v) { locked = v; },
   get started() { return started; }, set started(v) { started = v; } };
 
