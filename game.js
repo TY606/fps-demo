@@ -27,7 +27,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 1.16;
 $('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -192,7 +192,7 @@ const MAT = {
   alloyDark: new THREE.MeshStandardMaterial({ color: 0x171d24, roughness: 0.55, metalness: 0.65 }),
   alloyTrim: new THREE.MeshStandardMaterial({ color: 0x3f4d5a, roughness: 0.32, metalness: 0.9 }),
   holo: new THREE.MeshBasicMaterial({ color: 0x25d5ff, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
-  concrete: new THREE.MeshStandardMaterial({ color: 0x6a737c, roughness: 0.92, metalness: 0.02 }),
+  concrete: new THREE.MeshStandardMaterial({ color: new THREE.Color(0x4a5054).convertSRGBToLinear(), roughness: 0.95, metalness: 0.02 }),
   wall: new THREE.MeshStandardMaterial({ map: wallMap, normalMap: wallNormal, roughness: 0.62, metalness: 0.55,
     emissive: 0x123a4a, emissiveMap: wallMap, emissiveIntensity: 0.5 }),
   rust: new THREE.MeshStandardMaterial({ color: 0x8a4a32, roughness: 0.78, metalness: 0.35 }),
@@ -992,194 +992,666 @@ function addBox(w, h, d, mat, x, y, z, ry, collide) {
 
 let beamTex = null, beamMat = null, glowMat = null;
 
-function buildLevel() {
-  // 地面
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(CFG.world * 2.4, CFG.world * 2.4), MAT.floor);
+/* ===================== 集装箱码头（写实战场） ===================== */
+/* 码头的真实感来自三样东西：材质的物理正确（锈、沥青、镀锌钢）、
+   尺度的参照物（集装箱编号、地锁、缆桩、轮胎印）、以及大气（雾、湿地面反光）。 */
+
+const CONT_L = 6.06, CONT_H = 2.59, CONT_D = 2.44;
+
+function cHex(h) { return [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255]; }
+function cSS(v) { return `rgb(${(v[0] * 255) | 0},${(v[1] * 255) | 0},${(v[2] * 255) | 0})`; }
+
+/* 一只集装箱的漫反射贴图：底漆 + 竖向瓦楞明暗 + 锈迹 + 编号 + 磕碰 */
+function makeContainerTex(baseHex, code, seed) {
+  const W = 1024, H = 512;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  let s = seed || 1;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const c0 = cHex(baseHex);
+  const base = [c0[0] * 0.50 + 0.128, c0[1] * 0.50 + 0.126, c0[2] * 0.50 + 0.122];
+
+  ctx.fillStyle = cSS(base); ctx.fillRect(0, 0, W, H);
+
+  // 竖向瓦楞：码头集装箱最标志性的视觉特征，必须在贴图里带明暗
+  const pitch = 26;
+  for (let x = 0; x < W; x += pitch) {
+    const g = ctx.createLinearGradient(x, 0, x + pitch, 0);
+    g.addColorStop(0.00, 'rgba(0,0,0,.24)');
+    g.addColorStop(0.14, 'rgba(0,0,0,.05)');
+    g.addColorStop(0.34, 'rgba(255,255,255,.055)');
+    g.addColorStop(0.52, 'rgba(255,255,255,.075)');
+    g.addColorStop(0.74, 'rgba(0,0,0,.06)');
+    g.addColorStop(1.00, 'rgba(0,0,0,.26)');
+    ctx.fillStyle = g; ctx.fillRect(x, 0, pitch, H);
+  }
+
+  // 顶部/底部横梁与中部加强框
+  ctx.fillStyle = 'rgba(0,0,0,.34)';
+  ctx.fillRect(0, 0, W, 26); ctx.fillRect(0, H - 22, W, 22);
+  ctx.fillStyle = 'rgba(255,255,255,.06)';
+  ctx.fillRect(0, 26, W, 3); ctx.fillRect(0, H - 25, W, 3);
+
+  // 锈蚀：从接缝和底部往上爬，码头箱子没有不生锈的
+  const rustBand = (x0, y0, w0, h0, n, strong) => {
+    for (let i = 0; i < n; i++) {
+      const x = x0 + rnd() * w0, y = y0 + rnd() * h0;
+      const r = 6 + rnd() * 46;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      const a = (strong ? 0.42 : 0.20) * (0.4 + rnd() * 0.6);
+      g.addColorStop(0, `rgba(96,52,26,${a})`);
+      g.addColorStop(0.55, `rgba(122,68,32,${a * 0.55})`);
+      g.addColorStop(1, 'rgba(120,66,30,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    }
+  };
+  rustBand(0, H - 150, W, 150, 90, true);      // 底部积锈
+  rustBand(0, 0, W, 80, 30, false);            // 顶沿
+  rustBand(0, 0, W, H, 26, false);             // 零散
+
+  // 锈水垂流
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * W, y0 = rnd() * H * 0.7, len = 40 + rnd() * 150;
+    const g = ctx.createLinearGradient(x, y0, x, y0 + len);
+    g.addColorStop(0, 'rgba(104,58,28,.30)');
+    g.addColorStop(1, 'rgba(104,58,28,0)');
+    ctx.fillStyle = g; ctx.fillRect(x, y0, 2 + rnd() * 4, len);
+  }
+
+  // 编号：iso 6346 那种，白色粗体，是"这东西是真的"最直接的证据
+  ctx.save();
+  ctx.globalAlpha = 0.82;
+  ctx.fillStyle = '#e8e6e0';
+  ctx.font = 'bold 62px "Courier New", monospace';
+  ctx.fillText(code, 58, 130);
+  ctx.font = 'bold 34px "Courier New", monospace';
+  ctx.fillText('22G1', 58, 176);
+  // 角标
+  ctx.strokeStyle = 'rgba(232,230,224,.55)'; ctx.lineWidth = 5;
+  ctx.strokeRect(560, 76, 120, 74);
+  ctx.fillStyle = 'rgba(232,230,224,.62)';
+  ctx.font = 'bold 52px "Courier New", monospace';
+  ctx.fillText('45', 588, 130);
+  ctx.restore();
+
+  // 油泥与水渍：码头箱子常年被吊机液压油、雨水和盐雾泡着
+  for (let i = 0; i < 34; i++) {
+    const x = rnd() * W, y = H * 0.45 + rnd() * H * 0.55, r = 20 + rnd() * 90;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(18,17,15,${0.16 + rnd() * 0.16})`);
+    g.addColorStop(1, 'rgba(18,17,15,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  }
+  // 磕碰与掉漆
+  for (let i = 0; i < 240; i++) {
+    const x = rnd() * W, y = rnd() * H, w = 3 + rnd() * 16, h = 2 + rnd() * 7;
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(46,44,40,.30)' : 'rgba(196,190,178,.14)';
+    ctx.fillRect(x, y, w, h);
+  }
+
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  t.encoding = THREE.sRGBEncoding;
+  return t;
+}
+
+/* 瓦楞法线 + 粗糙度：一张高度图同时产法线，锈区粗糙度拉满 */
+function makeContainerNormal() {
+  const W = 1024, H = 512;
+  const hc = document.createElement('canvas'); hc.width = W; hc.height = H;
+  const ctx = hc.getContext('2d');
+  ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, W, H);
+  const pitch = 26;
+  for (let x = 0; x < W; x += pitch) {
+    const g = ctx.createLinearGradient(x, 0, x + pitch, 0);
+    g.addColorStop(0.0, '#4a4a4a');
+    g.addColorStop(0.5, '#b4b4b4');
+    g.addColorStop(1.0, '#4a4a4a');
+    ctx.fillStyle = g; ctx.fillRect(x, 0, pitch, H);
+  }
+  for (let i = 0; i < 900; i++) {
+    const g = 90 + Math.random() * 120;
+    ctx.fillStyle = `rgba(${g},${g},${g},${Math.random() * 0.25})`;
+    ctx.fillRect(Math.random() * W, Math.random() * H, 2 + Math.random() * 5, 2 + Math.random() * 5);
+  }
+  const t = normalFromHeight(hc, 1.6);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1, 1);
+  return t;
+}
+
+/* 沥青地面：骨料颗粒 + 裂缝 + 补丁 + 轮迹 */
+const asphaltMap = canvasTex(1024, (ctx, s) => {
+  ctx.fillStyle = '#232528'; ctx.fillRect(0, 0, s, s);
+  // 骨料：沥青是碎石子和沥青胶的混合物，颗粒感是它最本质的特征
+  for (let i = 0; i < 52000; i++) {
+    const g = 26 + Math.random() * 74;
+    ctx.fillStyle = `rgba(${g},${g},${g + 3},${Math.random() * 0.40})`;
+    ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
+  // 补丁块（修补过的路面，颜色深浅不一）
+  for (let i = 0; i < 9; i++) {
+    const x = Math.random() * s, y = Math.random() * s, w = 70 + Math.random() * 180, h = 50 + Math.random() * 130;
+    ctx.fillStyle = `rgba(${16 + Math.random() * 14 | 0},${17 + Math.random() * 14 | 0},${19 + Math.random() * 12 | 0},.42)`;
+    ctx.fillRect(x, y, w, h);
+  }
+  // 裂缝：细、碎、不成图案
+  ctx.strokeStyle = 'rgba(10,10,11,.70)';
+  for (let i = 0; i < 34; i++) {
+    ctx.lineWidth = 0.5 + Math.random() * 1.4;
+    ctx.beginPath();
+    let x = Math.random() * s, y = Math.random() * s;
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 8; k++) {
+      x += (Math.random() - 0.5) * 70; y += (Math.random() - 0.5) * 70;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+}, 11, 11, true);
+
+/* 粗糙度：整片沥青都是哑光的，只有零星积水/油膜处才光滑。
+   上一版把大片区域画成镜面，结果地面反光成雪原 —— 这个上限必须卡死。 */
+const asphaltRough = canvasTex(512, (ctx, s) => {
+  ctx.fillStyle = '#e0e0e0'; ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 26; i++) {
+    const x = Math.random() * s, y = Math.random() * s, r = 10 + Math.random() * 34;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(150,150,150,.55)');
+    g.addColorStop(0.65, 'rgba(196,196,196,.35)');
+    g.addColorStop(1, 'rgba(224,224,224,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  }
+  for (let i = 0; i < 12000; i++) {
+    const g = 190 + Math.random() * 65;
+    ctx.fillStyle = `rgba(${g},${g},${g},${Math.random() * 0.35})`;
+    ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+  }
+}, 6, 6);
+
+const asphaltNormal = (() => {
+  const s = 512;
+  const hc = document.createElement('canvas'); hc.width = hc.height = s;
+  const ctx = hc.getContext('2d');
+  ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 30000; i++) {
+    const g = 66 + Math.random() * 104;
+    ctx.fillStyle = `rgba(${g},${g},${g},${Math.random() * 0.55})`;
+    ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 1 + Math.random() * 3);
+  }
+  const t = normalFromHeight(hc, 0.55);
+  t.repeat.set(11, 11);
+  return t;
+})();
+
+MAT.asphalt = new THREE.MeshStandardMaterial({
+  map: asphaltMap, normalMap: asphaltNormal, roughnessMap: asphaltRough,
+  color: 0xffffff, roughness: 1.0, metalness: 0.04,
+  normalScale: new THREE.Vector2(0.42, 0.42),
+});
+MAT.asphalt.envMapIntensity = 0.10;
+
+MAT.contSteel = new THREE.MeshStandardMaterial({ color: 0x4a4f52, roughness: 0.52, metalness: 0.85 });
+MAT.zinc = new THREE.MeshStandardMaterial({ color: 0x8d949a, roughness: 0.38, metalness: 0.9 });
+MAT.rubberDark = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.96, metalness: 0.03 });
+MAT.hazardY = new THREE.MeshStandardMaterial({ color: 0xb08a1e, roughness: 0.78, metalness: 0.10 });
+MAT.hazardK = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.82, metalness: 0.10 });
+MAT.ropeSteel = new THREE.MeshStandardMaterial({ color: 0x585650, roughness: 0.62, metalness: 0.72 });
+MAT.sodiumLight = new THREE.MeshStandardMaterial({ color: 0x3a2a12, emissive: 0xffb257, emissiveIntensity: 2.4, roughness: 0.4 });
+MAT.warningLight = new THREE.MeshStandardMaterial({ color: 0x3a0f0c, emissive: 0xff3b1e, emissiveIntensity: 1.6, roughness: 0.5 });
+for (const k of ['contSteel', 'zinc', 'rubberDark', 'hazardY', 'hazardK', 'ropeSteel', 'sodiumLight', 'warningLight']) {
+  MAT[k].color.convertSRGBToLinear();
+  MAT[k].envMapIntensity = k === 'zinc' ? 0.55 : 0.18;
+}
+
+/* 集装箱色板：码头就是靠这些饱和度打仗的，但要在天光下压住 */
+const CONT_COLORS = [
+  { hex: 0x7a2c26, code: 'TY606 042 2' },   // 暗红
+  { hex: 0x233a4e, code: 'COS 771 4' },     // 深蓝
+  { hex: 0x6b5626, code: 'MSC 318 9' },     // 土黄
+  { hex: 0x2a4436, code: 'EVR 205 7' },     // 墨绿
+  { hex: 0x5a5750, code: 'ONE 884 1' },     // 灰白
+  { hex: 0x4c3325, code: 'HLX 460 3' },     // 锈棕
+];
+
+const contMats = CONT_COLORS.map(cd => {
+  const m = new THREE.MeshStandardMaterial({
+    map: makeContainerTex(cd.hex, cd.code, (cd.hex % 997) + 13),
+    normalMap: makeContainerNormal(),
+    roughness: 0.74, metalness: 0.38,
+  });
+  m.envMapIntensity = 0.24;
+  return m;
+});
+
+const contGeo = new THREE.BoxGeometry(CONT_L, CONT_H, CONT_D);
+
+/* 放一只集装箱：主体 + 四角铸件 + 门锁杆，堆到任意层 */
+function placeContainer(x, z, ry, layer, colorIdx) {
+  const g = new THREE.Group();
+  const mat = contMats[colorIdx % contMats.length].clone();
+  mat.color.setScalar(0.82 + Math.random() * 0.34);
+  mat.map = contMats[colorIdx % contMats.length].map;
+  const body = new THREE.Mesh(contGeo, mat);
+  body.castShadow = true; body.receiveShadow = true;
+  g.add(body);
+  // 角铸件（真实的箱子四角有明显凸块）
+  const cast = new THREE.BoxGeometry(0.28, 0.24, 0.28);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const c = new THREE.Mesh(cast, MAT.contSteel);
+    c.position.set(sx * (CONT_L / 2 - 0.14), CONT_H / 2 - 0.12, sz * (CONT_D / 2 - 0.14));
+    g.add(c);
+  }
+  g.position.set(x, CONT_H / 2 + layer * CONT_H + 0.02, z);
+  g.rotation.y = ry;
+  scene.add(g);
+  worldMeshes.push(body);
+  return g;
+}
+
+/* 一整堆：n 只箱子摞起来 + 一条陆侧门锁杆细节 */
+function containerStack(x, z, ry, layers, colorIdx) {
+  const grp = new THREE.Group();
+  const cols = [];
+  for (let i = 0; i < layers; i++) cols.push((colorIdx + i) % contMats.length);
+  for (let i = 0; i < layers; i++) placeContainer(x, z, ry, i, cols[i]);
+  // 门锁杆（朝向 -Z 的门端）
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, CONT_H * layers - 0.3, 6), MAT.zinc);
+  post.position.set(x, (CONT_H * layers) / 2, z + CONT_D / 2 + 0.03);
+  if (ry) post.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0);
+  scene.add(post);
+  worldMeshes.push(post);
+
+  const w = Math.abs(Math.cos(ry)) * CONT_L + Math.abs(Math.sin(ry)) * CONT_D;
+  const d = Math.abs(Math.sin(ry)) * CONT_L + Math.abs(Math.cos(ry)) * CONT_D;
+  colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h: CONT_H * layers });
+  return new THREE.Vector3(x, 0, z);
+}
+
+function buildYard() {
+  const W = CFG.world;
+
+  /* ── 地面：湿沥青 ── */
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W * 3.2, W * 3.2), MAT.asphalt);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   scene.add(floor);
   worldMeshes.push(floor);
 
-  // 边界（双层集装箱式围墙）
-  const W = CFG.world;
-  for (let i = -2; i <= 2; i++) {
-    addBox(24.5, 3.0, 1.4, MAT.wall, i * 23, 1.5, -W, 0);
-    addBox(24.5, 3.0, 1.4, MAT.wall, i * 23, 1.5, W, 0);
-    addBox(1.4, 3.0, 24.5, MAT.wall, -W, 1.5, i * 23, 0);
-    addBox(1.4, 3.0, 24.5, MAT.wall, W, 1.5, i * 23, 0);
-  }
-  for (let i = -2; i <= 2; i++) {
-    addBox(24.5, 2.4, 1.2, MAT.wall, i * 23, 4.2, -W, 0);
-    addBox(24.5, 2.4, 1.2, MAT.wall, i * 23, 4.2, W, 0);
-    addBox(1.2, 2.4, 24.5, MAT.wall, -W, 4.2, i * 23, 0);
-    addBox(1.2, 2.4, 24.5, MAT.wall, W, 4.2, i * 23, 0);
+  /* ── 天空：黄昏阴云 ── */
+  const skyTex = canvasTex(1024, (ctx, s) => {
+    const g = ctx.createLinearGradient(0, 0, 0, s);
+    g.addColorStop(0.00, '#4e6274');
+    g.addColorStop(0.30, '#71828e');
+    g.addColorStop(0.46, '#9ba39f');
+    g.addColorStop(0.56, '#c8b294');
+    g.addColorStop(0.64, '#dcc39c');
+    g.addColorStop(0.74, '#8d8477');
+    g.addColorStop(1.00, '#4a4b4c');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+    // 云团：用重叠的椭圆径向渐变堆出层积云，横条会在球面上变成规整圆环
+    for (let i = 0; i < 120; i++) {
+      const y = s * (0.02 + Math.random() * 0.58);
+      const x = Math.random() * s;
+      const rx = 60 + Math.random() * 260, ry = 16 + Math.random() * 54;
+      const bright = 0.42 + Math.random() * 0.58;
+      const dark = y > s * 0.34;
+      const gg = ctx.createRadialGradient(x, y, 0, x, y, Math.max(rx, ry));
+      if (dark) {
+        gg.addColorStop(0, `rgba(${92 * bright | 0},${96 * bright | 0},${102 * bright | 0},.30)`);
+        gg.addColorStop(1, 'rgba(70,74,80,0)');
+      } else {
+        gg.addColorStop(0, `rgba(${236 * bright | 0},${228 * bright | 0},${214 * bright | 0},.26)`);
+        gg.addColorStop(1, 'rgba(150,150,148,0)');
+      }
+      ctx.save();
+      ctx.translate(x, y); ctx.scale(1, ry / Math.max(1, rx));
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(0, 0, Math.max(rx, ry), 0, 7); ctx.fill();
+      ctx.restore();
+    }
+    // 落日：低悬在右偏后的位置，给云底一层金边
+    const sx2 = s * 0.72, sy2 = s * 0.585;
+    const sg = ctx.createRadialGradient(sx2, sy2, 0, sx2, sy2, s * 0.30);
+    sg.addColorStop(0, 'rgba(255,214,158,.55)');
+    sg.addColorStop(0.12, 'rgba(255,196,132,.28)');
+    sg.addColorStop(0.45, 'rgba(255,170,110,.10)');
+    sg.addColorStop(1, 'rgba(255,150,90,0)');
+    ctx.fillStyle = sg; ctx.fillRect(0, 0, s, s);
+    // 地平线暖光
+    const hz = ctx.createLinearGradient(0, s * 0.56, 0, s * 0.74);
+    hz.addColorStop(0, 'rgba(255,186,120,0)');
+    hz.addColorStop(0.5, 'rgba(255,186,120,.20)');
+    hz.addColorStop(1, 'rgba(255,186,120,0)');
+    ctx.fillStyle = hz; ctx.fillRect(0, s * 0.56, s, s * 0.18);
+  }, 1, 1, true);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(320, 40, 24),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
+  dome.renderOrder = -10;
+  scene.add(dome);
+  scene.background = null;
+  scene.fog = new THREE.FogExp2(0x6d6a62, 0.0155);
+
+  /* ── 远景天际线：集装箱堆场 + 门机剪影 + 城市 ── */
+  const cityTex = canvasTex(1024, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    const base = s * 0.72;
+    // 城市楼群
+    ctx.fillStyle = 'rgba(58,64,72,.85)';
+    for (let x = 0; x < s; x += 8) {
+      const h = 18 + Math.random() * 68;
+      ctx.fillRect(x, base - h, 8, h);
+    }
+    // 码头门机剪影
+    ctx.fillStyle = 'rgba(44,49,56,.95)';
+    for (const cx of [s * 0.18, s * 0.44, s * 0.74]) {
+      const bw = 70, bh = 105;
+      ctx.fillRect(cx - 5, base - bh, 10, bh);
+      ctx.fillRect(cx + bw - 5, base - bh, 10, bh);
+      ctx.fillRect(cx - 10, base - bh, bw + 20, 8);
+      // 吊臂
+      ctx.save(); ctx.translate(cx + bw * 0.5, base - bh); ctx.rotate(-0.22);
+      ctx.fillRect(-8, -6, bw * 1.5, 7); ctx.restore();
+      ctx.fillRect(cx + bw * 0.5 - 4, base - bh, 8, bh * 0.35);
+    }
+    // 堆场集装箱色块
+    for (let i = 0; i < 260; i++) {
+      const x = Math.random() * s, h = 6 + Math.random() * 14;
+      const c = ['rgba(120,60,50,.5)', 'rgba(50,72,104,.5)', 'rgba(104,86,40,.5)'][i % 3];
+      ctx.fillStyle = c; ctx.fillRect(x, base - h - Math.random() * 22, 8 + Math.random() * 10, h);
+    }
+    // 地平线雾
+    const g2 = ctx.createLinearGradient(0, base - 30, 0, base + 40);
+    g2.addColorStop(0, 'rgba(90,96,104,0)');
+    g2.addColorStop(1, 'rgba(96,102,110,.95)');
+    ctx.fillStyle = g2; ctx.fillRect(0, base - 30, s, 70);
+  }, 1, 1, true);
+  cityTex.wrapS = THREE.RepeatWrapping;
+  cityTex.repeat.set(3, 1);
+  // 天际线压远、压淡，只当地平线上一层雾里的影子，不能抢戏
+  const cityMat = new THREE.MeshBasicMaterial({ map: cityTex, transparent: true, depthWrite: false, fog: true, opacity: 0.55 });
+  for (let i = 0; i < 3; i++) {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(420, 60), cityMat);
+    p.position.set(0, 14, -230 - i * 55);
+    scene.add(p);
   }
 
-  // 掩体布局：{x,z,w,d,h}
-  const cover = [
-    [-14, -6, 4.2, 2.6, 1.35], [13, -12, 5.0, 2.4, 1.45], [-20, 7, 2.4, 5.0, 1.35],
-    [19, 5, 4.0, 2.6, 1.35], [0, -20, 6.0, 2.6, 1.55], [-6, 12, 4.0, 2.4, 1.30],
-    [9, 16, 2.6, 4.2, 1.35], [-25, -16, 4.0, 4.0, 1.5], [24, -18, 2.8, 5.0, 1.3],
-    [5, -3, 2.8, 2.8, 1.2], [-16, 20, 5.0, 2.4, 1.4], [17, 22, 4.0, 2.6, 1.35],
-    [-30, 0, 2.4, 6.0, 1.5], [30, 8, 2.4, 5.0, 1.45],
-  ];
+  /* ── 岸桥（门机）：码头最有辨识度的轮廓，雾里立三座就够了 ── */
+  function buildCrane(cx, cz, rotY, scl) {
+    const g = new THREE.Group();
+    const steel = MAT.contSteel;
+    const legH = 26, legIn = 7.5, legOut = 15;
+    // 四条腿 + 门架
+    for (const [lx, lz] of [[-legIn, -legOut], [legIn, -legOut], [-legIn, legOut], [legIn, legOut]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.5, legH, 1.5), steel);
+      leg.position.set(lx, legH / 2, lz);
+      g.add(leg);
+    }
+    // 门架横梁
+    for (const lz of [-legOut, legOut]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(legIn * 2 + 1.5, 1.6, 2.0), steel);
+      beam.position.set(0, legH * 0.62, lz);
+      g.add(beam);
+    }
+    // 上部机房与主梁
+    const house = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 10), steel);
+    house.position.set(0, legH + 3, 0);
+    g.add(house);
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(44, 1.8, 2.6), steel);
+    boom.position.set(6, legH + 7.6, 0);
+    g.add(boom);
+    // 悬臂拉索
+    for (const tx of [-14, -6, 2, 10, 18]) {
+      const cable = new THREE.Mesh(new THREE.BoxGeometry(0.18, 9, 0.18), MAT.ropeSteel);
+      cable.position.set(tx, legH + 12, 0);
+      g.add(cable);
+    }
+    // 小车与吊具
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 3.4), MAT.zinc);
+    trolley.position.set(-4, legH + 5.8, 0);
+    g.add(trolley);
+    const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 6.4), MAT.hazardY);
+    spreader.position.set(-4, legH - 12, 0);
+    g.add(spreader);
+    // 航空障碍灯
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), MAT.warningLight);
+    beacon.position.set(0, legH + 13.2, 0);
+    g.add(beacon);
+    g.position.set(cx, 0, cz);
+    g.rotation.y = rotY;
+    g.scale.setScalar(scl || 1);
+    g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+    scene.add(g);
+    return g;
+  }
+  buildCrane(-58, -118, 0.12, 1.0);
+  buildCrane(4, -138, -0.06, 0.94);
+  buildCrane(66, -122, 0.18, 1.02);
+
   const coverPoints = [];
-  cover.forEach(([x, z, w, d, h], i) => {
-    addBox(w, h, d, i % 3 === 0 ? MAT.panel : MAT.panelDark, x, h / 2, z, (i % 4) * 0.04);
-    coverPoints.push(new THREE.Vector3(x, 0, z));
-    // 顶部压条 + 发光边（科技护盾掩体）
-    addBox(w * 1.04, 0.10, d * 1.04, MAT.panelDark, x, h + 0.05, z, 0, false);
-    addBox(w * 1.075, 0.05, d * 1.075, MAT.holo, x, h + 0.05, z, 0, false);
+
+  /* ── 集装箱堆场：主掩体 ── */
+  const stacks = [
+    // 近场两侧：三层高，把中间压成一条走廊 —— 码头就是这样，人在箱堆之间穿行
+    [-13.5, 9, 0, 3, 0], [-13.5, 0.5, 0, 3, 1], [-13.5, -8, 0, 3, 2],
+    [13.5, 7, 0, 3, 3], [13.5, -1.5, 0, 3, 4], [13.5, -10, 0, 3, 5],
+    // 二道堆场
+    [-30, 14, 0, 3, 2], [-30, 5.5, 0, 2, 3], [-30, -3, 0, 3, 0], [-30, -13.5, 0, 2, 4],
+    [30, 12, 0, 3, 1], [30, 3.5, 0, 2, 5], [30, -5, 0, 3, 2], [30, -15, 0, 2, 3],
+    // 纵深：横向摆，把地平线彻底挡死
+    [-8, -21, Math.PI / 2, 3, 1], [6, -27, Math.PI / 2, 2, 2],
+    [-22, -25, 0, 2, 4], [20, -23, 0, 3, 0],
+    [-42, 2, 0, 3, 5], [42, -4, 0, 3, 1],
+    [-42, -20, 0, 2, 2], [42, -22, 0, 2, 4],
+    [-42, 22, 0, 2, 0], [42, 20, 0, 2, 3],
+    // 玩家背后也别空着
+    [-14, 25, 0, 2, 3], [14, 27, 0, 2, 5],
+    [-34, 26, 0, 1, 1], [34, 28, 0, 1, 2],
+  ];
+  stacks.forEach(([x, z, ry, layers, ci]) => {
+    coverPoints.push(containerStack(x, z, ry, layers, ci));
   });
 
-  // 集装箱（高掩体）
-  [[-9, -14], [11, 6], [-28, -26]].forEach(([x, z], i) => {
-    const w = 6.2, h = 2.9, d = 2.6;
-    const c = addBox(w, h, d, MAT.panel, x, h / 2, z, 0.1 * i);
-    // 瓦楞装饰
-    for (let k = -2; k <= 2; k++) {
-      addBox(0.10, h * 0.90, d * 1.012, MAT.panelDark, x + k * 1.2, h / 2, z, 0.1 * i, false);
-    }
+  /* ── 低矮掩体：托盘堆 / 缆绳盘 / 油桶 / 混凝土块 ── */
+  const lowBlocks = [
+    [-6, 10, 2.2, 0.9, 1.2], [7, 14, 2.6, 0.85, 1.4], [-9, -4, 1.8, 0.9, 1.6],
+    [10, -6, 2.0, 0.9, 1.2], [0, -14, 2.4, 0.95, 1.5], [-20, 18, 2.2, 0.9, 1.3],
+    [21, 19, 2.0, 0.9, 1.2], [3, 2, 1.6, 0.8, 1.0],
+  ];
+  lowBlocks.forEach(([x, z, w, h, d], i) => {
+    // 混凝土隔离墩
+    const b = addBox(w, h, d, i % 2 ? MAT.concrete : MAT.hazardK, x, h / 2, z, (i % 3) * 0.06);
     coverPoints.push(new THREE.Vector3(x, 0, z));
+    // 顶面警示条
+    addBox(w * 0.30, 0.04, d * 1.01, MAT.hazardY, x, h + 0.02, z, (i % 3) * 0.06, false);
   });
 
-  // 高台 / 平台
-  addBox(9, 0.35, 9, MAT.panel, -33, 2.6, -33, 0, false);
-  addBox(9.3, 0.10, 9.3, MAT.holo, -33, 2.78, -33, 0, false);   // 平台发光边
-  for (const [sx, sz] of [[-37, -37], [-29, -37], [-37, -29], [-29, -29]]) {
-    addBox(0.5, 2.6, 0.5, MAT.dark, sx, 1.3, sz, 0, false);
-  }
-
-  // 油桶
-  const barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.15, 20);
-  [[-7, -17], [17, -5], [-17, 17], [22, 19], [-11, 2], [2, -12]].forEach(([x, z], i) => {
-    const b = new THREE.Mesh(barrelGeo, i % 2 ? MAT.rust : MAT.dark);
-    b.position.set(x, 0.575, z); b.castShadow = true; b.receiveShadow = true;
-    scene.add(b); worldMeshes.push(b);
-    colliders.push({ minX: x - 0.42, maxX: x + 0.42, minZ: z - 0.42, maxZ: z + 0.42, h: 1.15 });
-    // 桶箍
-    [0.3, 0.85].forEach(yy => {
-      const r = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.025, 6, 22), MAT.dark);
-      r.rotation.x = Math.PI / 2; r.position.set(x, yy, z); scene.add(r);
+  /* ── 出生点前景道具：没有近景遮挡，第一眼就会显得空 ── */
+  (function foreground() {
+    const drumMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x2f373c).convertSRGBToLinear() });
+    const drumMat2 = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x4a3626).convertSRGBToLinear() });
+    const dg = new THREE.CylinderGeometry(0.29, 0.29, 0.88, 16);
+    [[2.6, 16.2, 0], [3.2, 16.9, 1], [2.5, 17.6, 1], [-3.4, 15.6, 0]].forEach(([x, z, k], i) => {
+      const d = new THREE.Mesh(dg, k ? drumMat2 : drumMat);
+      d.position.set(x, 0.44, z); d.rotation.y = i * 1.3;
+      d.castShadow = true; d.receiveShadow = true; scene.add(d); worldMeshes.push(d);
+      for (let r = 0; r < 2; r++) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.295, 0.018, 6, 18), MAT.zinc);
+        ring.rotation.x = Math.PI / 2; ring.position.set(x, 0.26 + r * 0.36, z);
+        scene.add(ring);
+      }
+      colliders.push({ x, z, r: 0.34, h: 0.88 });
     });
+    // 托盘堆（近景左前）
+    const palMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x57431f).convertSRGBToLinear() });
+    for (let i = 0; i < 3; i++) {
+      const p2 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.96), palMat);
+      p2.position.set(-4.6, 0.09 + i * 0.16, 17.2); p2.rotation.y = 0.12;
+      p2.castShadow = true; p2.receiveShadow = true; scene.add(p2); worldMeshes.push(p2);
+      for (let b2 = 0; b2 < 3; b2++) {
+        const blk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 0.96), palMat);
+        blk.position.set(-4.6 - 0.48 + b2 * 0.48, 0.05 + i * 0.16, 17.2);
+        blk.rotation.y = 0.12; scene.add(blk);
+      }
+    }
+    colliders.push({ x: -4.6, z: 17.2, r: 0.78, h: 0.62 });
+  })();
+
+  /* ── 防撞桩（黄黑条纹，码头到处都有） ── */
+  const bollardGeo = new THREE.CylinderGeometry(0.19, 0.22, 0.92, 12);
+  const bollardPos = [[-11, 20], [-3, 20], [5, 20], [13, 20], [-11, -18], [5, -18], [18, 8], [-18, 8]];
+  bollardPos.forEach(([x, z]) => {
+    for (let k = 0; k < 3; k++) {
+      const seg = new THREE.Mesh(bollardGeo, k % 2 ? MAT.hazardK : MAT.hazardY);
+      seg.scale.y = 0.34;
+      seg.position.set(x, 0.15 + k * 0.31, z);
+      seg.castShadow = true; seg.receiveShadow = true;
+      scene.add(seg); worldMeshes.push(seg);
+    }
+    colliders.push({ minX: x - 0.24, maxX: x + 0.24, minZ: z - 0.24, maxZ: z + 0.24, h: 0.95 });
   });
 
-  // 沙袋堆
-  for (let row = 0; row < 3; row++) {
-    for (let i = 0; i < 5 - row; i++) {
-      const s = new THREE.Mesh(THREE.CapsuleGeometry
-        ? new THREE.CapsuleGeometry(0.16, 0.30, 4, 8)
-        : new THREE.SphereGeometry(0.20, 8, 6), MAT.sandbag);
-      s.rotation.z = Math.PI / 2;
-      s.rotation.y = (Math.random() - 0.5) * 0.22;
-      s.position.set(-4 + row * 0.02 + i * 0.42 - 0.8, 0.17 + row * 0.25, 26 + (Math.random() - 0.5) * 0.06);
-      s.castShadow = true; s.receiveShadow = true; scene.add(s);
-      worldMeshes.push(s);
-    }
-  }
-  colliders.push({ minX: -5.2, maxX: -0.5, minZ: 25.6, maxZ: 26.4, h: 0.85 });
+  /* ── 高杆灯：钠灯暖光，码头夜里的主光源 ── */
+  const lampSpots = [[-26, -30], [26, -30], [-26, 30], [26, 30]];
+  lampSpots.forEach(([x, z]) => {
+    const hgt = 17;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.26, hgt, 10), MAT.contSteel);
+    pole.position.set(x, hgt / 2, z); pole.castShadow = true;
+    scene.add(pole); worldMeshes.push(pole);
+    // 灯盘
+    const head = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.30, 1.1), MAT.contSteel);
+    head.position.set(x, hgt, z); scene.add(head);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.95), MAT.sodiumLight);
+    panel.position.set(x, hgt - 0.16, z); scene.add(panel);
 
-  // 灯杆 + 冷光
-  [[-20, -20], [20, -20], [-20, 20], [20, 20]].forEach(([x, z]) => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 6.5, 10), MAT.dark);
-    pole.position.set(x, 3.25, z); pole.castShadow = true; scene.add(pole);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.16, 0.5), MAT.emissiveCyan);
-    head.position.set(x, 6.5, z); scene.add(head);
-    const lamp = new THREE.PointLight(0x66d8ff, 2.6, 22, 2);
-    lamp.position.set(x, 6.2, z); scene.add(lamp);
-
-    // 体积光锥（加性混合，配合 Bloom 出光柱）
+    const lamp = new THREE.PointLight(0xffb257, 3.4, 46, 2.0);
+    lamp.position.set(x, hgt - 0.4, z); scene.add(lamp);
+    // 光锥（加性混合 + bloom，出"真在照"的体积感）
     if (!beamTex) {
       beamTex = canvasTex(64, (ctx, s2) => {
         const g = ctx.createLinearGradient(0, 0, 0, s2);
-        g.addColorStop(0, 'rgba(150,220,255,.60)');
-        g.addColorStop(0.30, 'rgba(120,200,255,.22)');
-        g.addColorStop(1, 'rgba(80,160,225,0)');
+        g.addColorStop(0, 'rgba(255,196,130,.55)');
+        g.addColorStop(0.35, 'rgba(255,176,100,.18)');
+        g.addColorStop(1, 'rgba(240,150,80,0)');
         ctx.fillStyle = g; ctx.fillRect(0, 0, s2, s2);
       });
       beamTex.wrapS = beamTex.wrapT = THREE.ClampToEdgeWrapping;
       beamMat = new THREE.MeshBasicMaterial({
-        map: beamTex, transparent: true, opacity: 0.16, depthWrite: false,
+        map: beamTex, transparent: true, opacity: 0.10, depthWrite: false,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
       });
-      const gt = canvasTex(64, (ctx, s2) => {
-        const g = ctx.createRadialGradient(s2 / 2, s2 / 2, 0, s2 / 2, s2 / 2, s2 / 2);
-        g.addColorStop(0, 'rgba(255,255,255,1)');
-        g.addColorStop(0.35, 'rgba(180,235,255,.55)');
-        g.addColorStop(1, 'rgba(120,200,255,0)');
-        ctx.fillStyle = g; ctx.fillRect(0, 0, s2, s2);
-      });
-      glowMat = new THREE.SpriteMaterial({
-        map: gt, color: 0xbfeaff, transparent: true, opacity: 0.75,
-        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
-      });
     }
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 5.6, 6.3, 26, 1, true), beamMat);
-    beam.position.set(x, 3.25, z);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 7.6, hgt * 0.92, 24, 1, true), beamMat);
+    beam.position.set(x, hgt * 0.54, z);
     scene.add(beam);
-    const glow = new THREE.Sprite(glowMat);
-    glow.scale.set(2.4, 2.4, 1);
-    glow.position.set(x, 6.42, z);
-    scene.add(glow);
   });
 
-  // 地面贴花：油渍 / 焦痕 / 污斑
-  const decalTex = canvasTex(256, (ctx, s2) => {
-    ctx.clearRect(0, 0, s2, s2);
-    const g = ctx.createRadialGradient(s2 / 2, s2 / 2, 0, s2 / 2, s2 / 2, s2 / 2);
-    g.addColorStop(0, 'rgba(20,18,15,.9)');
-    g.addColorStop(0.55, 'rgba(26,24,21,.45)');
-    g.addColorStop(1, 'rgba(24,24,24,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s2 / 2, s2 / 2, s2 / 2, 0, 7); ctx.fill();
-    for (let i = 0; i < 30; i++) {
-      const a = Math.random() * 6.28, r = Math.random() * s2 * 0.40, rr = 6 + Math.random() * 28;
-      const px2 = s2 / 2 + Math.cos(a) * r, py2 = s2 / 2 + Math.sin(a) * r;
-      const g2 = ctx.createRadialGradient(px2, py2, 0, px2, py2, rr);
-      g2.addColorStop(0, 'rgba(10,9,8,.6)'); g2.addColorStop(1, 'rgba(10,9,8,0)');
-      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(px2, py2, rr, 0, 7); ctx.fill();
+  /* ── 缆桩 + 系泊缆 ── */
+  const cleatGeo = new THREE.CylinderGeometry(0.13, 0.16, 0.55, 10);
+  for (const [x, z] of [[-34, 34], [34, 34], [-34, -34], [34, -34]]) {
+    const c = new THREE.Mesh(cleatGeo, MAT.contSteel);
+    c.position.set(x, 0.28, z); c.castShadow = true;
+    scene.add(c); worldMeshes.push(c);
+  }
+
+  /* ── 地面标线：黄白车道线 + 集装箱位号 ── */
+  const lineMatY = new THREE.MeshBasicMaterial({ color: 0x54491f, transparent: true, opacity: 0.34 });
+  const lineMatW = new THREE.MeshBasicMaterial({ color: 0xd8d6cf, transparent: true, opacity: 0.30 });
+  for (let i = -3; i <= 3; i++) {
+    for (let seg = -4; seg <= 4; seg++) {
+      const l = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 4.2), lineMatY);
+      l.rotation.x = -Math.PI / 2;
+      l.position.set(i * 9.5, 0.012, seg * 9);
+      scene.add(l);
+    }
+  }
+  // 横向车位线
+  for (let i = -4; i <= 4; i++) {
+    const l = new THREE.Mesh(new THREE.PlaneGeometry(76, 0.14), lineMatW);
+    l.rotation.x = -Math.PI / 2;
+    l.position.set(0, 0.011, i * 9.5);
+    scene.add(l);
+  }
+
+  /* ── 杂物：托盘 / 油桶 / 轮胎 / 钢缆盘，撑起"这里是干活的地方" ── */
+  const palletGeo = new THREE.BoxGeometry(1.2, 0.14, 1.0);
+  const palletMat = new THREE.MeshStandardMaterial({ color: 0x6a5535, roughness: 0.94, metalness: 0.02 });
+  palletMat.color.convertSRGBToLinear();
+  for (const [x, z] of [[-4.2, 6.5], [6.2, -2], [-12, 12.5], [12.5, 11], [2, -8]]) {
+    for (let k = 0; k < 3; k++) {
+      const p = new THREE.Mesh(palletGeo, palletMat);
+      p.position.set(x + (Math.random() - 0.5) * 0.3, 0.08 + k * 0.15, z + (Math.random() - 0.5) * 0.3);
+      p.rotation.y = Math.random() * 0.5;
+      p.castShadow = true; p.receiveShadow = true;
+      scene.add(p); worldMeshes.push(p);
+    }
+  }
+  const barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.15, 18);
+  const barrelMat = new THREE.MeshStandardMaterial({ color: 0x3f4a52, roughness: 0.62, metalness: 0.55 });
+  barrelMat.color.convertSRGBToLinear();
+  for (const [x, z] of [[-8.5, -2], [9.5, 7.5], [-19, -14], [22, -12]]) {
+    const b = new THREE.Mesh(barrelGeo, barrelMat);
+    b.position.set(x, 0.575, z);
+    b.castShadow = true; b.receiveShadow = true;
+    scene.add(b); worldMeshes.push(b);
+    colliders.push({ minX: x - 0.42, maxX: x + 0.42, minZ: z - 0.42, maxZ: z + 0.42, h: 1.15 });
+  }
+  // 轮胎
+  const tyreGeo = new THREE.TorusGeometry(0.42, 0.17, 8, 18);
+  for (const [x, z] of [[5.5, 17], [-13, -22], [24, 4]]) {
+    const t = new THREE.Mesh(tyreGeo, MAT.rubberDark);
+    t.rotation.x = Math.PI / 2;
+    t.position.set(x, 0.18, z);
+    t.castShadow = true; scene.add(t); worldMeshes.push(t);
+  }
+
+  /* ── 铁丝网围栏（场地边缘） ── */
+  const fenceTex = canvasTex(128, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    ctx.strokeStyle = 'rgba(150,155,158,.85)'; ctx.lineWidth = 1.6;
+    for (let i = -s; i < s * 2; i += 12) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + s, s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(i + s, 0); ctx.lineTo(i, s); ctx.stroke();
+    }
+  }, 24, 2, true);
+  const fenceMat = new THREE.MeshBasicMaterial({ map: fenceTex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, opacity: 0.75, depthWrite: false });
+  const fy = 2.0;
+  [[0, -W, W * 2.2, 0], [0, W, W * 2.2, 0], [-W, 0, W * 2.2, Math.PI / 2], [W, 0, W * 2.2, Math.PI / 2]].forEach(([x, z, len, ry]) => {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(len, fy * 2), fenceMat);
+    f.position.set(x, fy, z); f.rotation.y = ry;
+    scene.add(f);
+    // 立柱
+    const n = Math.round(len / 3);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n - 0.5;
+      const px = ry ? x : x + t * len;
+      const pz = ry ? z + t * len : z;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, fy * 2, 6), MAT.contSteel);
+      post.position.set(px, fy, pz);
+      scene.add(post);
     }
   });
-  decalTex.wrapS = decalTex.wrapT = THREE.ClampToEdgeWrapping;
-  const decalMat = new THREE.MeshBasicMaterial({
-    map: decalTex, transparent: true, opacity: 0.6, color: 0x2b2a26,
-    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, fog: true,
-  });
-  for (let i = 0; i < 24; i++) {
-    const d = new THREE.Mesh(new THREE.PlaneGeometry(2 + Math.random() * 5.5, 2 + Math.random() * 5.5), decalMat);
-    d.rotation.x = -Math.PI / 2;
-    d.rotation.z = Math.random() * 6.28;
-    d.position.set((Math.random() - 0.5) * 84, 0.010 + i * 0.0004, (Math.random() - 0.5) * 84);
-    scene.add(d);
-  }
 
-  // 地面警示条（自发光细条，增加科技感）
-  for (let i = -2; i <= 2; i++) {
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 34), MAT.emissiveWarm);
-    strip.rotation.x = -Math.PI / 2;
-    strip.position.set(i * 11, 0.012, 0);
-    scene.add(strip);
-  }
-
-  // 悬浮尘埃
+  /* ── 悬浮尘埃：换成码头灰，密度更高 ── */
   const dustGeo = new THREE.BufferGeometry();
-  const N = 900, pos = new Float32Array(N * 3);
+  const N = 1400, dpos = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) {
-    pos[i * 3] = (Math.random() - 0.5) * CFG.world * 2;
-    pos[i * 3 + 1] = Math.random() * 9;
-    pos[i * 3 + 2] = (Math.random() - 0.5) * CFG.world * 2;
+    dpos[i * 3] = (Math.random() - 0.5) * CFG.world * 2;
+    dpos[i * 3 + 1] = Math.random() * 10;
+    dpos[i * 3 + 2] = (Math.random() - 0.5) * CFG.world * 2;
   }
-  dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: 0x9fd8ff, size: 0.026, transparent: true, opacity: 0.20,
+    color: 0xc9c2b4, size: 0.024, transparent: true, opacity: 0.16,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   scene.add(dust);
   scene.userData.dust = dust;
 
-  buildScifi();
-
   return coverPoints;
 }
+
 
 /* ===================== 科幻化场景填充 ===================== */
 let scifiRings = null;
@@ -1407,22 +1879,34 @@ function updateScifi(dt) {
 }
 
 /* ===================== 灯光 ===================== */
-const sun = new THREE.DirectionalLight(0xffe6c2, 1.85);
-sun.position.set(28, 42, 18);
+/* 三区分光：低角度黄昏 key（长阴影、暖调） + 天光 fill（冷） + 背侧 rim（勾轮廓）。
+   码头是黄昏阴天，太阳压得很低，主光和天光的色温必须拉开，画面才不会平。 */
+const sun = new THREE.DirectionalLight(0xffc08a, 2.15);
+sun.position.set(46, 28, 44);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 140;
-const sc = 52;
+sun.shadow.camera.far = 190;
+const sc = 62;
 sun.shadow.camera.left = -sc; sun.shadow.camera.right = sc;
 sun.shadow.camera.top = sc; sun.shadow.camera.bottom = -sc;
-sun.shadow.bias = -0.0006;
-sun.shadow.normalBias = 0.02;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.03;
 scene.add(sun);
 scene.add(sun.target);
 
-const hemi = new THREE.HemisphereLight(0x9ccfe8, 0x18222c, 0.34);
+const hemi = new THREE.HemisphereLight(0x9db6cc, 0x2a251f, 0.58);
 scene.add(hemi);
+
+/* 正面补光：只补朝向玩家的那面，避免角色逆光成纯剪影 */
+const fill = new THREE.DirectionalLight(0xa8c4dd, 0.34);
+fill.position.set(-38, 16, 44);
+scene.add(fill);
+
+/* 背侧轮廓光：把集装箱顶沿和角色肩线勾出来 */
+const rim = new THREE.DirectionalLight(0xffd9ac, 0.72);
+rim.position.set(-24, 22, -78);
+scene.add(rim);
 
 /* ===================== 音频 ===================== */
 let actx = null;
@@ -1587,9 +2071,14 @@ class Enemy {
           o.castShadow = true; o.receiveShadow = true;
           o.frustumCulled = false;
           if (o.material && o.material.name === 'Vanguard_VisorMat') {
+            // 面罩改成深色镀膜镜片 + 极弱冷光反射，不再是"白色发光鬼脸"
             o.material = o.material.clone();
-            o.material.emissive = new THREE.Color(0x35d8ff);
-            o.material.emissiveIntensity = 1.4;
+            o.material.color = new THREE.Color(0x0b1016);
+            o.material.emissive = new THREE.Color(0x1b6c86);
+            o.material.emissiveIntensity = 0.30;
+            o.material.roughness = 0.09;
+            o.material.metalness = 0.75;
+            o.material.envMapIntensity = 1.1;
           }
         }
       });
@@ -1618,6 +2107,7 @@ class Enemy {
       this.gunTip = new THREE.Object3D();
       this.gunTip.position.set(0, 0.012, -0.60);
       gun.add(this.gunTip);
+      this.buildGear();
     } else {
       // 回退：胶囊体
       const body = new THREE.Mesh(THREE.CapsuleGeometry
@@ -1653,7 +2143,64 @@ class Enemy {
     drawHp(this);
   }
 
-  /* 战斗姿态：混音器跑腿部动画，上部躯干每帧覆盖为持枪瞄准姿势 */
+  /* 战术装具：光是一个裸机甲壳子会立刻暴露"借来的素材"，
+     背包/弹匣袋/护膝/绑带这些配饰才是让人信"这是个兵"的东西。全部挂在模型本地坐标里 */
+  buildGear() {
+    if (!MAT.gear) {
+      // 注意：r128 里 hex 颜色不会自动转线性，配合 sRGB 输出会整体发白，必须手动转
+      const lin = (h) => new THREE.Color(h).convertSRGBToLinear();
+      MAT.gear = new THREE.MeshLambertMaterial({ color: lin(0x3b3f35) });
+      MAT.gearDark = new THREE.MeshLambertMaterial({ color: lin(0x24271f) });
+      MAT.strap = new THREE.MeshLambertMaterial({ color: lin(0x1a1c17) });
+      MAT.buckle = new THREE.MeshLambertMaterial({ color: lin(0x55585a) });
+    }
+    const G = new THREE.Group();
+    // model 本地 +Z 是背后（模型转了 180°），所以背包放正 Z
+    const box = (w, h, d, mat, x, y, z, rx, ry, rz) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      if (rx || ry || rz) m.rotation.set(rx || 0, ry || 0, rz || 0);
+      m.castShadow = true; G.add(m); return m;
+    };
+    // —— 背包：主仓 + 顶包 + 侧袋 + 捆扎带
+    box(0.30, 0.36, 0.15, MAT.gear, 0, 1.20, 0.175);
+    box(0.24, 0.12, 0.13, MAT.gearDark, 0, 1.38, 0.16);
+    box(0.075, 0.16, 0.10, MAT.gearDark, -0.185, 1.16, 0.155);
+    box(0.075, 0.16, 0.10, MAT.gearDark, 0.185, 1.16, 0.155);
+    box(0.315, 0.022, 0.162, MAT.strap, 0, 1.28, 0.176);
+    box(0.315, 0.022, 0.162, MAT.strap, 0, 1.11, 0.176);
+    // —— 肩带：从肩翻到腋下
+    box(0.055, 0.30, 0.028, MAT.strap, -0.115, 1.32, 0.055, 0.22, 0, 0.10);
+    box(0.055, 0.30, 0.028, MAT.strap, 0.115, 1.32, 0.055, 0.22, 0, -0.10);
+    // —— 胸前弹匣袋 x3 + 快拆扣
+    for (let i = -1; i <= 1; i++) {
+      box(0.078, 0.115, 0.062, MAT.gear, i * 0.088, 1.055, -0.135, 0, 0, 0);
+      box(0.070, 0.016, 0.066, MAT.strap, i * 0.088, 1.108, -0.136);
+    }
+    box(0.20, 0.026, 0.05, MAT.buckle, 0, 0.975, -0.128);
+    // —— 腰侧杂物包 + 水壶
+    box(0.085, 0.10, 0.075, MAT.gearDark, -0.155, 0.965, 0.015);
+    const canteen = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.115, 12), MAT.gear);
+    canteen.position.set(0.16, 0.96, 0.03); canteen.castShadow = true; G.add(canteen);
+    // —— 护膝
+    box(0.125, 0.115, 0.085, MAT.gearDark, -0.105, 0.505, -0.075, 0.16, 0, 0);
+    box(0.125, 0.115, 0.085, MAT.gearDark, 0.105, 0.505, -0.075, 0.16, 0, 0);
+    // —— 大腿绑带 + 手枪套
+    box(0.028, 0.09, 0.10, MAT.strap, 0.125, 0.665, -0.01);
+    box(0.062, 0.135, 0.055, MAT.gearDark, 0.165, 0.645, -0.015);
+    // —— 左臂臂章 + 肩部识别带
+    box(0.052, 0.062, 0.020, MAT.buckle, -0.215, 1.335, -0.02, 0, 0, 0.12);
+    // —— 头盔后部配重 + 天线
+    box(0.115, 0.055, 0.055, MAT.gearDark, 0.055, 1.665, 0.085);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.20, 6), MAT.strap);
+    ant.position.set(0.095, 1.76, 0.09); ant.rotation.z = -0.16; G.add(ant);
+    // —— 腿侧弹匣收集袋
+    box(0.055, 0.10, 0.045, MAT.gear, -0.13, 0.72, 0.02);
+    this.model.add(G);
+    this.gear = G;
+  }
+
+
   applyCombatPose(dt) {
     const B = this.bones;
     if (!B || !B.RightArm) return;
@@ -1898,27 +2445,36 @@ class Enemy {
 
 function buildEnemyGun() {
   const g = new THREE.Group();
+  // 敌人枪用哑光版本：共享材质 metalness .95 在夕阳直射下会过曝成白条
+  if (!buildEnemyGun._m) {
+    const lg = (h) => new THREE.Color(h).convertSRGBToLinear();
+    const mm2 = new THREE.MeshLambertMaterial({ color: lg(0x33383d) });
+    const ms2 = new THREE.MeshLambertMaterial({ color: lg(0x5c6368) });
+    const mp2 = new THREE.MeshLambertMaterial({ color: lg(0x1d2023) });
+    buildEnemyGun._m = { metal: mm2, steel: ms2, poly: mp2 };
+  }
+  const EM = buildEnemyGun._m;
   // 机匣
-  g.add(part(0.052, 0.078, 0.30, 0.006, MAT.gunMetal, 0, 0, -0.02));
+  g.add(part(0.052, 0.078, 0.30, 0.006, EM.metal, 0, 0, -0.02));
   // 弹匣（向下略前倾）
-  const mag = part(0.045, 0.12, 0.062, 0.006, MAT.gunPoly, 0, -0.095, -0.03);
+  const mag = part(0.045, 0.12, 0.062, 0.006, EM.poly, 0, -0.095, -0.03);
   mag.rotation.x = 0.17; g.add(mag);
   // 护木：左手抓这里
-  g.add(part(0.046, 0.058, 0.20, 0.007, MAT.gunPoly, 0, 0.004, -0.27));
+  g.add(part(0.046, 0.058, 0.20, 0.007, EM.poly, 0, 0.004, -0.27));
   // 枪管
-  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 10), MAT.gunSteel);
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.22, 10), EM.steel);
   b.rotation.x = Math.PI / 2; b.position.set(0, 0.012, -0.47); g.add(b);
   // 消焰器
-  const mz = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.05, 10), MAT.gunSteel);
+  const mz = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.05, 10), EM.steel);
   mz.rotation.x = Math.PI / 2; mz.position.set(0, 0.012, -0.575); g.add(mz);
   // 枪托
-  g.add(part(0.04, 0.062, 0.17, 0.008, MAT.gunPoly, 0, -0.012, 0.155));
+  g.add(part(0.04, 0.062, 0.17, 0.008, EM.poly, 0, -0.012, 0.155));
   // 握把
-  const gp = part(0.038, 0.092, 0.05, 0.008, MAT.gunPoly, 0, -0.062, 0.075);
+  const gp = part(0.038, 0.092, 0.05, 0.008, EM.poly, 0, -0.062, 0.075);
   gp.rotation.x = -0.30; g.add(gp);
   // 机械瞄具
-  g.add(part(0.026, 0.024, 0.05, 0.004, MAT.gunSteel, 0, 0.055, -0.02));
-  g.add(part(0.022, 0.03, 0.02, 0.003, MAT.gunSteel, 0, 0.045, -0.34));
+  g.add(part(0.026, 0.024, 0.05, 0.004, EM.steel, 0, 0.055, -0.02));
+  g.add(part(0.022, 0.03, 0.02, 0.003, EM.steel, 0, 0.045, -0.34));
   return g;
 }
 
@@ -2627,6 +3183,13 @@ function loadAssets() {
   });
 
   // 士兵模型
+  // 深色战术涂装：原版贴图是白陶瓷+沙色装甲，在软光下一片死白且毫无材质区分，
+  // 这里换成重绘的作战涂装贴图（石墨灰装甲 / 橄榄织物 / 暗红识别条 + 积尘磨损）
+  const soldierTex = new THREE.TextureLoader().load('assets/models/soldier_tex.jpg', t => {
+    t.encoding = THREE.sRGBEncoding;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    t.needsUpdate = true;
+  });
   gltfLoader.load('assets/models/soldier.glb', gltf => {
     const root = gltf.scene;
     // 归一化到 1.8m 高
@@ -2638,8 +3201,30 @@ function loadAssets() {
       if (o.isMesh && o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         mats.forEach(mm => {
-          mm.envMapIntensity = 0.42;
-          if (mm.color) mm.color.multiplyScalar(0.72);
+          mm.envMapIntensity = 0.55;
+          if (mm.name === 'VanguardBodyMat') {
+            mm.map = soldierTex;
+            if (mm.color) mm.color.setRGB(1, 1, 1);
+            mm.roughness = 0.62;      // 装甲板半哑光；织物靠贴图亮度自然显粗
+            mm.metalness = 0.18;
+            // 边缘光：深色装甲在暗场里必须靠菲涅尔轮廓光立起来，
+            // 加灯会让整场过曝，改在着色器里按视角加（顶级 FPS 的标准做法）
+            mm.onBeforeCompile = (shader) => {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <output_fragment>',
+                [
+                  'float rimF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.3);',
+                  'float rimUp = clamp(normal.y * 0.36 + 0.70, 0.0, 1.0);',
+                  'float rimSide = clamp(abs(normal.x) * 0.55 + 0.62, 0.0, 1.0);',
+                  'outgoingLight += vec3(0.42, 0.64, 0.92) * rimF * rimUp * rimSide * 2.15;',
+                  '#include <output_fragment>',
+                ].join('\n')
+              );
+            };
+            mm.customProgramCacheKey = () => 'enemy-rim';
+          } else {
+            if (mm.color) mm.color.multiplyScalar(0.72);
+          }
           mm.needsUpdate = true;
         });
         o.castShadow = true;
@@ -2664,12 +3249,55 @@ function showWarn(msg) {
 
 /* ===================== 后处理 ===================== */
 let composer = null, bloomPass = null;
+let gradePass = null;
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uRes: { value: new THREE.Vector2(1, 1) },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform vec2 uRes;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = vUv - 0.5;
+      float r2 = dot(d, d);
+      // 镜头色差：越靠边越明显，轻微即可，过头就是手游滤镜
+      float ca = r2 * 0.011;
+      vec3 col;
+      col.r = texture2D(tDiffuse, vUv + d * ca).r;
+      col.g = texture2D(tDiffuse, vUv).g;
+      col.b = texture2D(tDiffuse, vUv - d * ca).b;
+      // 转角暗角，把注意力压回画面中心
+      float vig = smoothstep(1.05, 0.30, length(d));
+      col *= mix(0.76, 1.0, vig);
+      // 阴天黄昏不能艳，轻度去饱和 + 提对比
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, 0.91);
+      col = (col - 0.5) * 1.07 + 0.5;
+      // 胶片颗粒：给干净的 CG 画面加一层"拍摄感"
+      float n = fract(sin(dot(vUv * uRes + uTime * 31.7, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (n - 0.5) * 0.030;
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+  `,
+};
+
 function setupPost() {
   composer = new THREE.EffectComposer(renderer);
   composer.addPass(new THREE.RenderPass(scene, camera));
   bloomPass = new THREE.UnrealBloomPass(
-    new THREE.Vector2(innerWidth, innerHeight), 0.38, 0.5, 1.15);
+    new THREE.Vector2(innerWidth, innerHeight), 0.30, 0.55, 1.05);
   composer.addPass(bloomPass);
+  gradePass = new THREE.ShaderPass(GradeShader);
+  gradePass.uniforms.uRes.value.set(innerWidth, innerHeight);
+  composer.addPass(gradePass);
 }
 
 /* ===================== 启动 ===================== */
@@ -2678,7 +3306,7 @@ function startGame() {
   sceneBuilt = true;
   // 清理场景中原有敌人
   buildWeapons();
-  coverPoints = buildLevel();
+  coverPoints = buildYard();
   spawnEnemies();
   setupPost();
 
@@ -2723,8 +3351,9 @@ function buildWeapons() {
 
 function spawnEnemies() {
   const spots = [
-    [-16, -10, 'rifle'], [15, -18, 'smg'], [-24, 4, 'rifle'], [21, 0, 'heavy'],
-    [-8, -26, 'smg'], [12, 12, 'rifle'], [-14, 20, 'heavy'], [27, -8, 'smg'],
+    // 沿堆场中央走廊纵深布置，保证玩家一进图就能看到人，而不是全被集装箱挡住
+    [-7, 6, 'rifle'], [8, -1, 'smg'], [-16, -9, 'rifle'], [15, -14, 'heavy'],
+    [-4, -21, 'smg'], [21, -3, 'rifle'], [-20, -23, 'heavy'], [6, -33, 'smg'],
   ];
   spots.forEach(([x, z, t]) => enemies.push(new Enemy(x, z, t)));
 }
@@ -2768,6 +3397,7 @@ function animate() {
   }
 
   updateScifi(dt);
+  if (gradePass) gradePass.uniforms.uTime.value = performance.now() * 0.001;
   drawMinimap();
 
   if (composer && !NO_POST) composer.render(dt);
