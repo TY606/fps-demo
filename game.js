@@ -4084,6 +4084,7 @@ function victory() {
   const p = document.getElementById('panel');
   p.querySelector('h1').innerHTML = 'AREA <em>SECURED</em>';
   p.querySelector('.sub').innerHTML = '三波目标全部肃清<br>击毙 ' + kills + ' · 命中率 ' + hitRate() + '%';
+  const k = p.querySelector('.keys'); if (k) k.style.display = 'none';
   document.getElementById('start-btn').textContent = '再来一局';
   p.classList.remove('none');
   document.getElementById('crosshair').style.opacity = 0;
