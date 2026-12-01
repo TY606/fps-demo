@@ -1121,6 +1121,86 @@ function makeContainerNormal() {
   return t;
 }
 
+/* 门端贴图：真实集装箱门面 = 4 根锁杆 + 中缝 + 铰链，这是辨认度最高的部位 */
+function makeContainerDoorTex(baseHex, code, seed) {
+  const W = 512, H = 512;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  let s = seed || 7;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const c0 = cHex(baseHex);
+  const base = [c0[0] * 0.50 + 0.122, c0[1] * 0.50 + 0.120, c0[2] * 0.50 + 0.116];
+  ctx.fillStyle = cSS(base); ctx.fillRect(0, 0, W, H);
+
+  // 门板压筋（门面比侧板平，只有几道横向加强）
+  for (const y of [104, 246, 388]) {
+    ctx.fillStyle = 'rgba(0,0,0,.17)'; ctx.fillRect(0, y, W, 10);
+    ctx.fillStyle = 'rgba(255,255,255,.055)'; ctx.fillRect(0, y - 5, W, 5);
+  }
+  // 中缝
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(W / 2 - 3, 10, 6, H - 20);
+
+  // 4 根竖向锁杆：圆柱高光靠渐变模拟，比纯色条立得多
+  const rods = [72, 170, 342, 440];
+  for (const x of rods) {
+    const g = ctx.createLinearGradient(x - 10, 0, x + 10, 0);
+    g.addColorStop(0.00, 'rgba(0,0,0,.62)');
+    g.addColorStop(0.20, 'rgba(255,255,255,.26)');
+    g.addColorStop(0.42, 'rgba(214,212,205,.46)');
+    g.addColorStop(0.62, 'rgba(255,255,255,.20)');
+    g.addColorStop(0.84, 'rgba(0,0,0,.34)');
+    g.addColorStop(1.00, 'rgba(0,0,0,.60)');
+    ctx.fillStyle = g; ctx.fillRect(x - 10, 22, 20, H - 44);
+    // 锁杆座
+    ctx.fillStyle = 'rgba(18,18,20,.66)';
+    ctx.fillRect(x - 14, 22, 28, 24); ctx.fillRect(x - 14, H - 46, 28, 24);
+    // 中段把手
+    ctx.fillStyle = 'rgba(26,26,28,.58)';
+    ctx.fillRect(x - 15, H * 0.455, 30, 34);
+    ctx.fillStyle = 'rgba(200,196,188,.22)';
+    ctx.fillRect(x - 12, H * 0.465, 24, 5);
+  }
+  // 门轴铰链
+  for (const x of [24, W - 48]) for (const y of [70, 196, 326, 428]) {
+    ctx.fillStyle = 'rgba(0,0,0,.36)'; ctx.fillRect(x, y, 22, 36);
+    ctx.fillStyle = 'rgba(198,196,188,.20)'; ctx.fillRect(x + 3, y + 2, 4, 32);
+  }
+  // 门口编号
+  ctx.save();
+  ctx.globalAlpha = 0.72; ctx.fillStyle = '#dedad1';
+  ctx.font = 'bold 27px "Courier New", monospace';
+  ctx.fillText(code, 44, 306);
+  ctx.restore();
+  // 锈蚀：门缝、锁杆根部、底边
+  for (let i = 0; i < 110; i++) {
+    const x = rnd() * W, y = rnd() * H, r = 8 + rnd() * 46;
+    const a = 0.09 + rnd() * 0.26;
+    const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(104,58,28,' + a.toFixed(3) + ')');
+    gr.addColorStop(1, 'rgba(104,58,28,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return t;
+}
+
+/* 瓦楞板：真实顶点起伏。集装箱侧板是 2~3cm 深的梯形波纹，
+   只在贴图上画明暗，掠射角一照就露馅——必须靠几何才立得住 */
+function makeCorrugPanel(w, h, waves, depth) {
+  const geo = new THREE.PlaneGeometry(w, h, waves * 2, 1);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const t = (p.getX(i) / w + 0.5) * waves;
+    const ph = t - Math.floor(t);
+    const tri = ph < 0.5 ? ph * 2 : (1 - ph) * 2;   // 0→1→0 三角波
+    p.setZ(i, tri * depth - depth * 0.5);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /* 沥青地面：骨料颗粒 + 裂缝 + 补丁 + 轮迹 */
 const asphaltMap = canvasTex(1024, (ctx, s) => {
   ctx.fillStyle = '#232528'; ctx.fillRect(0, 0, s, s);
@@ -1227,42 +1307,66 @@ const contMats = CONT_COLORS.map(cd => {
 
 const contGeo = new THREE.BoxGeometry(CONT_L, CONT_H, CONT_D);
 
-/* 放一只集装箱：主体 + 四角铸件 + 门锁杆，堆到任意层 */
+/* 门端材质：门面才有锁杆，和侧板必须是两套贴图 */
+const contDoorMats = CONT_COLORS.map(cd => {
+  const m = new THREE.MeshStandardMaterial({
+    map: makeContainerDoorTex(cd.hex, cd.code, (cd.hex % 811) + 29),
+    roughness: 0.72, metalness: 0.40,
+  });
+  m.envMapIntensity = 0.24;
+  return m;
+});
+
+// 侧板 23 道波（6.06m / 0.26m）、门端平板带压筋、内胆封体积
+const contSideGeo = makeCorrugPanel(CONT_L, CONT_H, 23, 0.026);
+const contDoorGeo = new THREE.PlaneGeometry(CONT_D, CONT_H, 1, 1);
+const contInnerGeo = new THREE.BoxGeometry(CONT_L - 0.05, CONT_H - 0.05, CONT_D - 0.05);
+const contInnerMat = new THREE.MeshLambertMaterial({ color: 0x161a1f });
+
+/* 放一只集装箱：4 面真实瓦楞板 + 暗色内胆封体积。
+   侧板走瓦楞贴图，门端走带锁杆的门贴图——近看才不是"贴了图的盒子" */
 function placeContainer(x, z, ry, layer, colorIdx) {
   const g = new THREE.Group();
-  const mat = contMats[colorIdx % contMats.length].clone();
-  mat.color.setScalar(0.82 + Math.random() * 0.34);
-  mat.map = contMats[colorIdx % contMats.length].map;
-  const body = new THREE.Mesh(contGeo, mat);
-  body.castShadow = true; body.receiveShadow = true;
-  g.add(body);
-  // 角铸件（真实的箱子四角有明显凸块）
-  const cast = new THREE.BoxGeometry(0.28, 0.24, 0.28);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const c = new THREE.Mesh(cast, MAT.contSteel);
-    c.position.set(sx * (CONT_L / 2 - 0.14), CONT_H / 2 - 0.12, sz * (CONT_D / 2 - 0.14));
-    g.add(c);
-  }
+  const src = contMats[colorIdx % contMats.length];
+  const sideMat = src.clone(); sideMat.map = src.map;
+  sideMat.side = THREE.DoubleSide;   // 单面瓦楞板从背面会被剔除，露黑内胆
+  const tint = 0.82 + Math.random() * 0.34;
+  sideMat.color.setScalar(tint);
+
+  const dsrc = contDoorMats[colorIdx % contDoorMats.length];
+  const doorMat = dsrc.clone(); doorMat.map = dsrc.map;
+  doorMat.side = THREE.DoubleSide;
+  doorMat.color.setScalar(tint);
+
+  // 内胆：封住板缝漏光和顶部缺口
+  const inner = new THREE.Mesh(contInnerGeo, contInnerMat);
+  inner.castShadow = true; inner.receiveShadow = true;
+  g.add(inner);
+
+  // 长边侧板（±Z）
+  const pA = new THREE.Mesh(contSideGeo, sideMat);
+  pA.position.z = CONT_D / 2; pA.castShadow = true; pA.receiveShadow = true; g.add(pA);
+  const pB = new THREE.Mesh(contSideGeo, sideMat);
+  pB.position.z = -CONT_D / 2; pB.rotation.y = Math.PI; pB.castShadow = true; pB.receiveShadow = true; g.add(pB);
+
+  // 门端（±X，带 4 根锁杆）
+  const pC = new THREE.Mesh(contDoorGeo, doorMat);
+  pC.position.x = CONT_L / 2; pC.rotation.y = Math.PI / 2; pC.castShadow = true; pC.receiveShadow = true; g.add(pC);
+  const pD = new THREE.Mesh(contDoorGeo, doorMat);
+  pD.position.x = -CONT_L / 2; pD.rotation.y = -Math.PI / 2; pD.castShadow = true; pD.receiveShadow = true; g.add(pD);
+
   g.position.set(x, CONT_H / 2 + layer * CONT_H + 0.02, z);
   g.rotation.y = ry;
   scene.add(g);
-  worldMeshes.push(body);
+  worldMeshes.push(inner);
   return g;
 }
 
-/* 一整堆：n 只箱子摞起来 + 一条陆侧门锁杆细节 */
 function containerStack(x, z, ry, layers, colorIdx) {
   const grp = new THREE.Group();
   const cols = [];
   for (let i = 0; i < layers; i++) cols.push((colorIdx + i) % contMats.length);
   for (let i = 0; i < layers; i++) placeContainer(x, z, ry, i, cols[i]);
-  // 门锁杆（朝向 -Z 的门端）
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, CONT_H * layers - 0.3, 6), MAT.zinc);
-  post.position.set(x, (CONT_H * layers) / 2, z + CONT_D / 2 + 0.03);
-  if (ry) post.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0);
-  scene.add(post);
-  worldMeshes.push(post);
-
   const w = Math.abs(Math.cos(ry)) * CONT_L + Math.abs(Math.sin(ry)) * CONT_D;
   const d = Math.abs(Math.sin(ry)) * CONT_L + Math.abs(Math.cos(ry)) * CONT_D;
   colliders.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h: CONT_H * layers });
@@ -1469,22 +1573,98 @@ function buildYard() {
 
   /* ── 出生点前景道具：没有近景遮挡，第一眼就会显得空 ── */
   (function foreground() {
-    const drumMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x2f373c).convertSRGBToLinear() });
-    const drumMat2 = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x4a3626).convertSRGBToLinear() });
-    const dg = new THREE.CylinderGeometry(0.29, 0.29, 0.88, 16);
+    // 油桶贴图：桶身两道凸箍的明暗 + 锈蚀 + 标签残迹，纯色圆柱一眼就是"程序图谱"
+    const makeDrumTex = (hex, rust) => canvasTex(512, (ctx, s) => {
+      const c0 = cHex(hex);
+      ctx.fillStyle = cSS([c0[0] * 0.52, c0[1] * 0.52, c0[2] * 0.52]); ctx.fillRect(0, 0, s, s);
+      // 竖向冷轧钢板的轻微条纹
+      for (let x = 0; x < s; x += 7) {
+        ctx.fillStyle = 'rgba(255,255,255,' + (0.012 + Math.random() * 0.020).toFixed(3) + ')';
+        ctx.fillRect(x, 0, 3, s);
+      }
+      // 两道凸箍
+      [0.30, 0.70].forEach(py => {
+        const y = py * s;
+        ctx.fillStyle = 'rgba(255,255,255,.13)'; ctx.fillRect(0, y - 15, s, 7);
+        ctx.fillStyle = 'rgba(0,0,0,.34)'; ctx.fillRect(0, y - 7, s, 15);
+        ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(0, y + 8, s, 5);
+      });
+      // 上下卷边
+      ctx.fillStyle = 'rgba(0,0,0,.40)'; ctx.fillRect(0, 0, s, 12); ctx.fillRect(0, s - 12, s, 12);
+      ctx.fillStyle = 'rgba(255,255,255,.10)'; ctx.fillRect(0, 12, s, 3);
+      // 锈
+      for (let i = 0; i < 150; i++) {
+        const x = Math.random() * s, y = Math.random() * s, r = 4 + Math.random() * 34;
+        const a = (0.10 + Math.random() * 0.34) * rust;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, 'rgba(108,58,26,' + a.toFixed(3) + ')');
+        g.addColorStop(0.6, 'rgba(126,72,34,' + (a * 0.5).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(126,72,34,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      }
+      // 锈水垂流
+      for (let i = 0; i < 16; i++) {
+        const x = Math.random() * s, y0 = Math.random() * s * 0.6, len = 30 + Math.random() * 120;
+        const g = ctx.createLinearGradient(x, y0, x, y0 + len);
+        g.addColorStop(0, 'rgba(110,60,28,.30)'); g.addColorStop(1, 'rgba(110,60,28,0)');
+        ctx.fillStyle = g; ctx.fillRect(x, y0, 1.5 + Math.random() * 3, len);
+      }
+      // 磕碰掉漆
+      for (let i = 0; i < 160; i++) {
+        ctx.fillStyle = Math.random() < 0.5 ? 'rgba(40,40,38,.30)' : 'rgba(206,200,190,.14)';
+        ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 8, 1 + Math.random() * 4);
+      }
+    }, 1, 1);
+
+    const drumMat = new THREE.MeshLambertMaterial({ map: makeDrumTex(0x39424a, 1.3) });
+    const drumMat2 = new THREE.MeshLambertMaterial({ map: makeDrumTex(0x5a3a24, 2.0) });
+    const drumCapMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x1b2024).convertSRGBToLinear() });
+    const dg = new THREE.CylinderGeometry(0.29, 0.29, 0.88, 24);
     [[2.6, 16.2, 0], [3.2, 16.9, 1], [2.5, 17.6, 1], [-3.4, 15.6, 0]].forEach(([x, z, k], i) => {
       const d = new THREE.Mesh(dg, k ? drumMat2 : drumMat);
       d.position.set(x, 0.44, z); d.rotation.y = i * 1.3;
       d.castShadow = true; d.receiveShadow = true; scene.add(d); worldMeshes.push(d);
+      // 顶盖：带卷边和两个加注口，近景一眼能认出是钢桶
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.03, 24), drumCapMat);
+      cap.position.set(x, 0.885, z); cap.castShadow = true; scene.add(cap);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.278, 0.014, 5, 20), MAT.zinc);
+      rim.rotation.x = Math.PI / 2; rim.position.set(x, 0.90, z); scene.add(rim);
+      for (let b = 0; b < 2; b++) {
+        const bung = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.022, 8), MAT.zinc);
+        bung.position.set(x + (b ? 0.16 : -0.14), 0.905, z + (b ? 0.06 : -0.07));
+        scene.add(bung);
+      }
       for (let r = 0; r < 2; r++) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.295, 0.018, 6, 18), MAT.zinc);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.297, 0.014, 5, 22), MAT.zinc);
         ring.rotation.x = Math.PI / 2; ring.position.set(x, 0.26 + r * 0.36, z);
         scene.add(ring);
       }
       colliders.push({ x, z, r: 0.34, h: 0.88 });
     });
     // 托盘堆（近景左前）
-    const palMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x57431f).convertSRGBToLinear() });
+    // 托盘木纹：顺纹拉丝 + 木节 + 钉孔，纯色板条在近景里"像塑料"
+    const woodTex = canvasTex(512, (ctx, s) => {
+      ctx.fillStyle = '#4a3a1c'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 260; i++) {
+        const y = Math.random() * s;
+        ctx.strokeStyle = 'rgba(' + (34 + Math.random() * 44) + ',' + (24 + Math.random() * 30) + ',' + (10 + Math.random() * 16) + ',' + (0.10 + Math.random() * 0.26).toFixed(2) + ')';
+        ctx.lineWidth = 0.6 + Math.random() * 2.4;
+        ctx.beginPath(); ctx.moveTo(0, y);
+        for (let x = 0; x < s; x += 18) ctx.lineTo(x, y + Math.sin(x * 0.045 + y * 0.07) * 2.6 + (Math.random() - 0.5) * 1.6);
+        ctx.stroke();
+      }
+      for (let i = 0; i < 9; i++) {   // 木节
+        const x = Math.random() * s, y = Math.random() * s, r = 3 + Math.random() * 7;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
+        g.addColorStop(0, 'rgba(28,18,6,.58)'); g.addColorStop(1, 'rgba(28,18,6,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, r * 1.7, r, 0.2, 0, 7); ctx.fill();
+      }
+      for (let i = 0; i < 130; i++) {  // 污渍与钉孔
+        ctx.fillStyle = Math.random() < 0.6 ? 'rgba(30,24,12,.18)' : 'rgba(16,14,10,.42)';
+        ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 5, 1 + Math.random() * 3);
+      }
+    }, 1, 1);
+    const palMat = new THREE.MeshLambertMaterial({ map: woodTex });
     for (let i = 0; i < 3; i++) {
       const p2 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.96), palMat);
       p2.position.set(-4.6, 0.09 + i * 0.16, 17.2); p2.rotation.y = 0.12;
@@ -2127,9 +2307,11 @@ class Enemy {
       // 手持枪械：直接挂到模型骨骼根上，用模型本地坐标系（前向 -Z，枪口天然朝前）
       const gun = buildEnemyGun();
       // 枪管在 gun 局部是 -Z，模型前向是 +Z，所以整枪转 180° 并挪到身前
-      gun.position.set(0.13, 1.29, 0.37);
-      gun.rotation.set(0, Math.PI, 0);
-      gun.scale.setScalar(1.16);
+      // ADS 抵肩：枪托落在右肩窝（y 抬到锁骨的 1.42），枪身略微内收，
+      // 平端戒备的姿势看着像巡逻，抵肩才是"正在交战"
+      gun.position.set(0.15, 1.395, 0.335);
+      gun.rotation.set(0, Math.PI - 0.075, 0);
+      gun.scale.setScalar(1.42);
       this.gun = gun;
       this.group.add(gun);   // 挂在 group 上：跟着身体朝向走，不受骨骼蒙皮影响
       this.gunTip = new THREE.Object3D();
@@ -2266,10 +2448,17 @@ class Enemy {
     const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);  // operator.glb 前向是 +Z
     const sr = B.RightArm.getWorldPosition(new THREE.Vector3());
     const sl = B.LeftArm.getWorldPosition(new THREE.Vector3());
+    // ADS 的肘位：右肘抬起外张并后收（枪托贴肩），左肘下垂内收托住护木。
+    // 用平端的 pole 会让两条手臂都直直压向地面，怎么调枪都像"拎着"
     ikArm(B.RightArm, B.RightForeArm, B.RightHand, grip,
-      sr.clone().addScaledVector(right, 0.40).addScaledVector(up, -0.55).addScaledVector(fwd, 0.10));
+      sr.clone().addScaledVector(right, 0.52).addScaledVector(up, -0.16).addScaledVector(fwd, -0.34));
     ikArm(B.LeftArm, B.LeftForeArm, B.LeftHand, fore,
-      sl.clone().addScaledVector(right, -0.55).addScaledVector(up, -0.45).addScaledVector(fwd, 0.10));
+      sl.clone().addScaledVector(right, -0.28).addScaledVector(up, -0.56).addScaledVector(fwd, -0.08));
+    // 抵肩时头往枪身那边沉一点，贴腮才有交战感
+    if (B.Head && B.Neck) {
+      _poseE.set(0.13, 0.05, 0, 'XYZ'); _poseQ.setFromEuler(_poseE);
+      B.Head.quaternion.multiply(_poseQ);
+    }
   }
 
   /* 程序化步态：支撑脚钉在地面不打滑，横移时上半身仍朝目标——这就是 strafe 的效果 */
@@ -2475,8 +2664,8 @@ function buildEnemyGun() {
   // 敌人枪用哑光版本：共享材质 metalness .95 在夕阳直射下会过曝成白条
   if (!buildEnemyGun._m) {
     const lg = (h) => new THREE.Color(h).convertSRGBToLinear();
-    const mm2 = new THREE.MeshLambertMaterial({ color: lg(0x4b5259) });
-    const ms2 = new THREE.MeshLambertMaterial({ color: lg(0x7c848b) });
+    const mm2 = new THREE.MeshLambertMaterial({ color: lg(0x3a3d3a) });
+    const ms2 = new THREE.MeshLambertMaterial({ color: lg(0x5a5d5a) });
     const mp2 = new THREE.MeshLambertMaterial({ color: lg(0x2a2e33) });
     buildEnemyGun._m = { metal: mm2, steel: ms2, poly: mp2 };
   }
