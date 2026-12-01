@@ -2127,7 +2127,7 @@ class Enemy {
       // 手持枪械：直接挂到模型骨骼根上，用模型本地坐标系（前向 -Z，枪口天然朝前）
       const gun = buildEnemyGun();
       // 枪管在 gun 局部是 -Z，模型前向是 +Z，所以整枪转 180° 并挪到身前
-      gun.position.set(0.13, 1.29, 0.34);
+      gun.position.set(0.13, 1.29, 0.37);
       gun.rotation.set(0, Math.PI, 0);
       gun.scale.setScalar(1.16);
       this.gun = gun;
@@ -2147,14 +2147,17 @@ class Enemy {
     }
 
     // 命中盒
+    // 命中盒：按 operator.glb 实测体型校准（身高 1.82，肩宽 0.44，胸厚 0.26）
+    // 旧值按 Halo 机甲那套宽肩大头盔写，套在写实步兵上会出现"打空了也算中"和"打中头不算头"
     const hbMat = new THREE.MeshBasicMaterial({ visible: false });
-    this.headBox = new THREE.Mesh(new THREE.SphereGeometry(0.17 * s, 8, 6), hbMat);
-    this.headBox.position.y = 1.66 * s;
+    this.headBox = new THREE.Mesh(new THREE.SphereGeometry(0.125 * s, 8, 6), hbMat);
+    this.headBox.position.y = 1.585 * s;
     this.headBox.userData = { enemy: this, part: 'head' };
     this.group.add(this.headBox);
 
-    this.bodyBox = new THREE.Mesh(new THREE.BoxGeometry(0.46 * s, 1.02 * s, 0.34 * s), hbMat.clone());
-    this.bodyBox.position.y = 1.02 * s;
+    // 躯干：覆盖胯上沿到锁骨（0.82~1.56），宽度收到真实肩宽
+    this.bodyBox = new THREE.Mesh(new THREE.BoxGeometry(0.42 * s, 0.74 * s, 0.27 * s), hbMat.clone());
+    this.bodyBox.position.y = 1.19 * s;
     this.bodyBox.userData = { enemy: this, part: 'body' };
     this.group.add(this.bodyBox);
 
@@ -3226,24 +3229,31 @@ function loadAssets() {
       if (o.isMesh && o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         mats.forEach(mm => {
-          mm.envMapIntensity = 0.34;
-          // 原始迷彩偏黄绿、整体偏亮，压成码头黄昏下的暗绿灰作战服
-          if (mm.color) mm.color.setRGB(0.46, 0.49, 0.43);
-          mm.roughness = 0.80;
-          mm.metalness = 0.05;
+          mm.envMapIntensity = 0.58;
+          // baseColorFactor 是乘在贴图上的：压低会把迷彩对比度一起抹平，只做极轻微去黄
+          if (mm.color) mm.color.setRGB(0.90, 0.94, 0.86);
+          mm.roughness = 0.62;
+          mm.metalness = 0.10;
+          // 各向异性过滤：默认 1 在斜视角下把 4K 贴图糊成一片，是"粗糙"的主因
+          const maxAniso = (renderer && renderer.capabilities) ? renderer.capabilities.getMaxAnisotropy() : 8;
+          ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'].forEach(k => {
+            if (mm[k]) { mm[k].anisotropy = maxAniso; mm[k].needsUpdate = true; }
+          });
+          // 法线强度提一点，让口袋、织带、护膝的凹凸在斜光下立起来
+          if (mm.normalMap && mm.normalScale) mm.normalScale.set(1.35, 1.35);
           // 菲涅尔边缘光：暗场里靠它把轮廓从集装箱上切出来
           mm.onBeforeCompile = (shader) => {
             shader.fragmentShader = shader.fragmentShader.replace(
               '#include <output_fragment>',
               [
-                'float rimF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.6);',
-                'float rimUp = clamp(normal.y * 0.34 + 0.66, 0.0, 1.0);',
-                'outgoingLight += vec3(0.30, 0.42, 0.56) * rimF * rimUp * 1.55;',
+                'float rimF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.1);',
+                'float rimUp = clamp(normal.y * 0.30 + 0.70, 0.0, 1.0);',
+                'outgoingLight += vec3(0.95, 0.58, 0.31) * rimF * rimUp * 1.75;',
                 '#include <output_fragment>',
               ].join('\n')
             );
           };
-          mm.customProgramCacheKey = () => 'enemy-rim-op';
+          mm.customProgramCacheKey = () => 'enemy-rim-op3';
           mm.needsUpdate = true;
         });
         o.castShadow = true;
@@ -3294,21 +3304,29 @@ const GradeShader = {
       vec2 d = vUv - 0.5;
       float r2 = dot(d, d);
       // 镜头色差：越靠边越明显，轻微即可，过头就是手游滤镜
-      float ca = r2 * 0.011;
+      float ca = r2 * 0.007;
       vec3 col;
       col.r = texture2D(tDiffuse, vUv + d * ca).r;
       col.g = texture2D(tDiffuse, vUv).g;
       col.b = texture2D(tDiffuse, vUv - d * ca).b;
       // 转角暗角，把注意力压回画面中心
       float vig = smoothstep(1.05, 0.30, length(d));
-      col *= mix(0.76, 1.0, vig);
-      // 阴天黄昏不能艳，轻度去饱和 + 提对比
+      col *= mix(0.82, 1.0, vig);
+      // 轻度去饱和 + 提对比：保留迷彩和装备本来的颜色层次，不要压成一片灰
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 0.91);
-      col = (col - 0.5) * 1.07 + 0.5;
-      // 胶片颗粒：给干净的 CG 画面加一层"拍摄感"
+      col = mix(vec3(l), col, 0.945);
+      col = (col - 0.5) * 1.08 + 0.5;
+      // 轻度 USM 锐化：抵消 4 采样双线性和颗粒带来的"糊"，这是清晰度最直接的一刀
+      vec2 px = 1.0 / max(uRes, vec2(1.0));
+      vec3 n1 = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb;
+      vec3 n2 = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
+      vec3 n3 = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
+      vec3 n4 = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
+      vec3 blur = (n1 + n2 + n3 + n4) * 0.25;
+      col += (col - blur) * 0.34;
+      // 胶片颗粒：比之前轻一半，避免细密噪点吃掉贴图细节
       float n = fract(sin(dot(vUv * uRes + uTime * 31.7, vec2(12.9898, 78.233))) * 43758.5453);
-      col += (n - 0.5) * 0.030;
+      col += (n - 0.5) * 0.016;
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
   `,
