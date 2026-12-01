@@ -1736,6 +1736,35 @@ function buildYard() {
   buildCrane(2, -106, -Math.PI / 2 + 0.035, 1.0);
   buildCrane(76, -106, -Math.PI / 2 - 0.035, 1.0);
 
+  /* ── 远景：锚地里的远洋船剪影 + 对岸灯带（关雾，手动压成雾中层次） ── */
+  const farMat = new THREE.MeshBasicMaterial({ color: 0x6a6660, fog: false, transparent: true, opacity: 0.42 });
+  for (let i = 0; i < 7; i++) {
+    const gx = -430 + i * 126 + (Math.random() - 0.5) * 56;
+    const gz = -252 - Math.random() * 100;
+    const L = 108 + Math.random() * 92;
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(L, 9, 22), farMat);
+    hull.position.set(gx, 2.4, gz); scene.add(hull);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(L * 0.86, 3.2, 19), farMat);
+    deck.position.set(gx, 8.4, gz); scene.add(deck);
+    const house = new THREE.Mesh(new THREE.BoxGeometry(15, 13, 15), farMat);
+    house.position.set(gx + L * 0.36, 15, gz); scene.add(house);
+    for (const k of [-1, 1]) {
+      const cg = new THREE.Mesh(new THREE.BoxGeometry(3.6, 17, 3.6), farMat);
+      cg.position.set(gx + k * L * 0.2, 16.5, gz); scene.add(cg);
+    }
+  }
+  {
+    const lp = [];
+    for (let i = 0; i < 120; i++) {
+      lp.push(-520 + Math.random() * 1040, 2 + Math.pow(Math.random(), 1.8) * 13, -336 - Math.random() * 46);
+    }
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+    scene.add(new THREE.Points(lg, new THREE.PointsMaterial({
+      color: 0xffc089, size: 2.4, fog: false, transparent: true, opacity: 0.72, sizeAttenuation: true
+    })));
+  }
+
   const coverPoints = [];
 
   /* ── 集装箱堆场：主掩体 ── */
@@ -1757,7 +1786,15 @@ function buildYard() {
     [-34, 26, 0, 1, 1], [34, 28, 0, 1, 2],
   ];
   stacks.forEach(([x, z, ry, layers, ci]) => {
-    coverPoints.push(containerStack(x, z, ry, layers, ci));
+    // 真实堆场不是棋盘：随机掉一层、微歪、位置抖一点，留出空位
+    let L = layers;
+    const r = Math.random();
+    if (r < 0.18 && L > 1) L -= 1;
+    else if (r > 0.93) L += 1;
+    const jx = x + (Math.random() - 0.5) * 0.34;
+    const jz = z + (Math.random() - 0.5) * 0.34;
+    const jr = ry + (Math.random() - 0.5) * (Math.random() < 0.3 ? 0.045 : 0.012);
+    coverPoints.push(containerStack(jx, jz, jr, L, ci));
   });
 
   /* ── 低矮掩体：托盘堆 / 缆绳盘 / 油桶 / 混凝土块 ── */
@@ -1897,13 +1934,15 @@ function buildYard() {
 
   /* ── 高杆灯：钠灯暖光，码头夜里的主光源 ── */
   const lampSpots = [[-26, -30], [26, -30], [-26, 30], [26, 30]];
+  // 灯杆不能用共享的 contSteel：金属高光在逆光下会过曝成一根白柱
+  const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x353a3d, roughness: 0.88, metalness: 0.18 });
   lampSpots.forEach(([x, z]) => {
     const hgt = 17;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.26, hgt, 10), MAT.contSteel);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.26, hgt, 10), lampPoleMat);
     pole.position.set(x, hgt / 2, z); pole.castShadow = true;
     scene.add(pole); worldMeshes.push(pole);
     // 灯盘
-    const head = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.30, 1.1), MAT.contSteel);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.30, 1.1), lampPoleMat);
     head.position.set(x, hgt, z); scene.add(head);
     const panel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.95), MAT.sodiumLight);
     panel.position.set(x, hgt - 0.16, z); scene.add(panel);
@@ -2338,7 +2377,7 @@ function updateScifi(dt) {
 /* ===================== 灯光 ===================== */
 /* 三区分光：低角度黄昏 key（长阴影、暖调） + 天光 fill（冷） + 背侧 rim（勾轮廓）。
    码头是黄昏阴天，太阳压得很低，主光和天光的色温必须拉开，画面才不会平。 */
-const sun = new THREE.DirectionalLight(0xffc08a, 2.05);
+const sun = new THREE.DirectionalLight(0xffc08a, 2.32);
 sun.position.set(46, 28, 44);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -2352,11 +2391,11 @@ sun.shadow.normalBias = 0.03;
 scene.add(sun);
 scene.add(sun.target);
 
-const hemi = new THREE.HemisphereLight(0x9db6cc, 0x2a251f, 0.72);
+const hemi = new THREE.HemisphereLight(0x9db6cc, 0x2a251f, 0.58);
 scene.add(hemi);
 
 /* 正面补光：只补朝向玩家的那面，避免角色逆光成纯剪影 */
-const fill = new THREE.DirectionalLight(0xa8c4dd, 0.46);
+const fill = new THREE.DirectionalLight(0xa8c4dd, 0.24);
 fill.position.set(-38, 16, 44);
 scene.add(fill);
 
@@ -2408,6 +2447,58 @@ function sfxTone(freq, dur, gain, type) {
   g.gain.exponentialRampToValueAtTime(0.001, t + dur);
   o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur);
 }
+/* 环境层：海面低涌 + 风 + 远处港口机械。整体压在很低的音量，
+   目的是把"静音 Demo"的塑料感去掉——FPS 的一半体感在听觉。 */
+let ambStarted = false, stepAcc = 0;
+function startAmbient() {
+  if (!actx || ambStarted) return;
+  ambStarted = true;
+  const master = actx.createGain();
+  master.gain.value = 0.62;
+  master.connect(actx.destination);
+
+  const sea = actx.createBufferSource();
+  sea.buffer = noiseBuffer(5); sea.loop = true;
+  const seaLp = actx.createBiquadFilter(); seaLp.type = 'lowpass'; seaLp.frequency.value = 460;
+  const seaG = actx.createGain(); seaG.gain.value = 0.030;
+  const seaLfo = actx.createOscillator(); seaLfo.frequency.value = 0.085;
+  const seaLfoG = actx.createGain(); seaLfoG.gain.value = 0.019;
+  seaLfo.connect(seaLfoG); seaLfoG.connect(seaG.gain);
+  sea.connect(seaLp); seaLp.connect(seaG); seaG.connect(master);
+  sea.start(); seaLfo.start();
+
+  const wind = actx.createBufferSource();
+  wind.buffer = noiseBuffer(6); wind.loop = true;
+  const windBp = actx.createBiquadFilter(); windBp.type = 'bandpass'; windBp.frequency.value = 620; windBp.Q.value = 0.6;
+  const windG = actx.createGain(); windG.gain.value = 0.011;
+  wind.connect(windBp); windBp.connect(windG); windG.connect(master);
+  wind.start();
+
+  // 港口机械：低频闷响偶尔从远处传来
+  setInterval(() => {
+    if (!actx || actx.state !== 'running') return;
+    if (Math.random() > 0.45) return;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = 112 + Math.random() * 44;
+    const t0 = actx.currentTime;
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0.019, t0 + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0007, t0 + 1.5);
+    o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + 1.6);
+  }, 3200);
+}
+function sfxStep(run) {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain(), f = actx.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = 760;
+  o.type = 'triangle';
+  o.frequency.setValueAtTime((run ? 88 : 70) + Math.random() * 12, actx.currentTime);
+  g.gain.setValueAtTime(run ? 0.055 : 0.040, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0005, actx.currentTime + 0.14);
+  o.connect(f); f.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + 0.15);
+}
+
 function sfxHit(head) { sfxTone(head ? 1450 : 720, 0.10, 0.16, 'square'); }
 function sfxHurt() { sfxTone(150, 0.22, 0.18, 'sawtooth'); }
 function sfxClick() { sfxTone(320, 0.05, 0.08, 'square'); }
@@ -2514,6 +2605,10 @@ class Enemy {
     this.strafeT = 1.5 + Math.random() * 1.5;
     this.fireCd = 0;
     this.hitT = 0; this.recoilKick = 0;
+    // 掩体节拍：缩回 → 探头开火窗口 → 缩回，让行为可读
+    this.postureT = 0.8 + Math.random() * 1.2;
+    this.peeking = false;
+    this.crouchV = 0;
 
     this.group = new THREE.Group();
     this.group.position.copy(this.pos);
@@ -2867,7 +2962,11 @@ class Enemy {
     this.coverTimer -= dt;
 
     let moving = false;
-    if (this.state !== 'cover') this.state = dist < 30 ? 'chase' : 'patrol';
+    if (this.state !== 'cover') {
+      this.state = dist < 30 ? 'chase' : 'patrol';
+      this.peeking = false;
+      this.crouchV += (0 - this.crouchV) * Math.min(1, dt * 5.0);
+    }
 
     if (this.state === 'cover') {
       const ct = this.coverTarget;
@@ -2877,9 +2976,18 @@ class Enemy {
           this.pos.lerp(ct, Math.min(1, this.t.speed * 1.15 * dt / Math.max(d, 0.1)));
           moving = true;
         } else {
+          this.postureT -= dt;
+          if (this.postureT <= 0) {
+            this.peeking = !this.peeking;
+            this.postureT = this.peeking ? (0.85 + Math.random() * 0.65) : (1.5 + Math.random() * 1.8);
+            if (this.peeking) this.attackCd = 0;
+          }
+          this.crouchV += ((this.peeking ? 0 : 1) - this.crouchV) * Math.min(1, dt * 6.5);
           this.group.rotation.y = Math.atan2(dir.x, dir.z);
-          if (this.attackCd <= 0 && dist < this.t.range) { this.fireAtP(dist); this.attackCd = this.t.cd; }
-          if (this.coverTimer <= 0) this.state = 'chase';
+          if (this.peeking && this.attackCd <= 0 && dist < this.t.range) {
+            this.fireAtP(dist); this.attackCd = this.t.cd;
+          }
+          if (this.coverTimer <= 0) { this.state = 'chase'; this.peeking = false; }
         }
       } else this.state = 'chase';
     } else if (this.state === 'chase') {
@@ -2924,6 +3032,7 @@ class Enemy {
     this.pos.x = fixed[0]; this.pos.z = fixed[1];
     this.group.position.x = this.pos.x;
     this.group.position.z = this.pos.z;
+    this.group.position.y = -0.44 * this.crouchV;
     this.fireCd -= dt;
 
     // 动画：程序化驱动
@@ -3192,6 +3301,11 @@ function updatePlayer(dt) {
   const sprinting = (keys.ShiftLeft || keys.ShiftRight) && !ads && !crouching;
   const speed = crouching ? 2.7 : (ads ? CFG.walkSpeed * 0.55 : sprinting ? CFG.sprintSpeed : CFG.walkSpeed);
   if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed * dt);
+
+  if (move.lengthSq() > 0 && player.onGround) {
+    stepAcc += speed * dt;
+    if (stepAcc > (sprinting ? 1.72 : (crouching ? 1.35 : 1.12))) { stepAcc = 0; sfxStep(sprinting); }
+  }
 
   let nx = player.pos.x + move.x, nz = player.pos.z + move.z;
   [nx, nz] = collideXZ(nx, nz);
@@ -3633,6 +3747,7 @@ function pause() {
 
 $('start-btn').addEventListener('click', () => {
   initAudio();
+  try { startAmbient(); } catch (e) {}
   renderer.domElement.requestPointerLock();
 });
 $('retry-btn').addEventListener('click', () => location.reload());
@@ -3665,12 +3780,38 @@ function loadAssets() {
     const envRT = pmrem.fromEquirectangular(tex);
     scene.environment = envRT.texture;
     // 棚拍 HDR 只用于金属反射，不做可见背景（否则天空是一片白墙）
-    const sky = canvasTex(64, (ctx, s) => {
+    const sky = canvasTex(512, (ctx, s) => {
       const g = ctx.createLinearGradient(0, 0, 0, s);
-      g.addColorStop(0, '#1b2a3a');
-      g.addColorStop(0.55, '#33465a');
-      g.addColorStop(1, '#6b7684');
+      g.addColorStop(0, '#14202c');
+      g.addColorStop(0.24, '#25384b');
+      g.addColorStop(0.40, '#4d5a6a');
+      g.addColorStop(0.475, '#94806d');
+      g.addColorStop(0.52, '#6b6660');
+      g.addColorStop(1, '#3a3630');
       ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+      // 层积云：越靠地平线越密越暖，水平压扁成层状
+      const band = s * 0.47;
+      for (let i = 0; i < 260; i++) {
+        const y = Math.pow(Math.random(), 1.3) * band;
+        const w = 55 + Math.random() * 260;
+        const h = 6 + Math.random() * 24;
+        const x = Math.random() * s;
+        const t = y / band;
+        const br = 0.5 + Math.random() * 0.5;
+        const r = Math.round(118 + 92 * t * br), gg = Math.round(112 + 66 * t * br), bl = Math.round(112 + 34 * t * br);
+        ctx.globalAlpha = 0.12 + Math.random() * 0.19;
+        ctx.fillStyle = 'rgb(' + r + ',' + gg + ',' + bl + ')';
+        ctx.beginPath();
+        ctx.ellipse(x, y, w / 2, Math.max(2, h / 2), 0, 0, 7);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      // 地平线暖光带
+      const hg = ctx.createLinearGradient(0, s * 0.40, 0, s * 0.52);
+      hg.addColorStop(0, 'rgba(255,170,100,0)');
+      hg.addColorStop(0.62, 'rgba(255,186,120,0.52)');
+      hg.addColorStop(1, 'rgba(255,150,84,0)');
+      ctx.fillStyle = hg; ctx.fillRect(0, s * 0.40, s, s * 0.13);
     }, 1, 1, true);
     scene.background = sky;
     scene.fog = new THREE.FogExp2(0x33465a, 0.009);

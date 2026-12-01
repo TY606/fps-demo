@@ -28,7 +28,11 @@ python3 -m http.server 8080
 | `Q` | 主副快速切换 | `3 / G` | 投掷武器 M67 破片手雷 |
 | `滚轮` | 三槽位循环 | `左键` | 射击 / 投掷 |
 
-## 三、技术要点
+## 三、设计说明
+
+战斗节奏、敌人行为状态机、数值与 TTK 验证、关卡掩体分层、明确的取舍与已知短板，见 [docs/design-notes.md](docs/design-notes.md)。
+
+## 四、技术要点
 
 - **渲染管线**：`WebGLRenderer`（sRGB 输出 + ACES Filmic 色调映射）→ `EffectComposer` → `RenderPass` + `UnrealBloomPass`。用 `PMREMGenerator` 把 HDRI 卷积成环境贴图，为金属材质提供真实反射。
 - **人物**：`operator.glb`（CC0 数字迷彩现代步兵，80 万面 / 4K 贴图 / 24 关节骨骼 / walk+run 双 clip）。贴图各向异性过滤开到硬件上限、`normalScale 1.35`、暖橙边缘光做暗背景下的轮廓辨识度；双手 IK 分别锁握把与护木，主渲染前统一重算蒙皮矩阵，保证枪真正落在手上而不是横穿胸口。敌人持枪姿态为 ADS 抵肩（枪身贴腮线、右肘外后、左肘下内、头部下沉）。
