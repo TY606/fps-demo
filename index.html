@@ -46,6 +46,21 @@
   #ammo-res{font-size:15px;color:#8fb6c9;opacity:.85}
   #reload-hint{font-size:11px;letter-spacing:2px;color:#ffb347;height:14px;opacity:0;transition:opacity .2s}
 
+  /* 三槽位装备面板：主武器 / 副武器 / 投掷武器 */
+  #loadout{position:absolute;right:30px;bottom:150px;display:flex;flex-direction:column;gap:5px;align-items:flex-end}
+  #loadout .slot{display:flex;align-items:center;gap:8px;padding:5px 10px 5px 8px;
+    border:1px solid rgba(120,200,255,.16);border-radius:7px;background:rgba(6,14,20,.52);
+    font-size:10px;letter-spacing:1.6px;color:#7e9dad;transition:all .18s ease}
+  #loadout .slot b{display:inline-flex;align-items:center;justify-content:center;
+    width:15px;height:15px;border-radius:4px;background:rgba(120,200,255,.14);
+    color:#9fd4ef;font-weight:500;font-size:9px}
+  #loadout .slot i{font-style:normal;color:#b9d3de;letter-spacing:.6px;max-width:132px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #loadout .slot.on{border-color:rgba(80,215,255,.72);background:rgba(14,44,58,.8);
+    box-shadow:0 0 18px rgba(47,216,255,.28),inset 0 0 14px rgba(47,216,255,.12);color:#d6f4ff}
+  #loadout .slot.on b{background:#2fd8ff;color:#04181f}
+  #loadout .slot.on i{color:#eaf9ff}
+
   #score{position:absolute;right:30px;top:26px;text-align:right;font-size:11px;letter-spacing:2px;color:#8fb6c9}
   #score b{display:block;font-size:26px;font-weight:300;color:#fff;letter-spacing:0;margin-top:2px}
 
@@ -125,6 +140,11 @@
     <div id="reload-hint">按 R 换弹</div>
   </div>
   <div id="score">SCORE<b id="score-num">0</b></div>
+  <div id="loadout">
+    <div class="slot on"><b>1</b><i data-txt="0">AR-7 突击步枪</i></div>
+    <div class="slot"><b>2</b><i data-txt="1">P9 手枪</i></div>
+    <div class="slot"><b>3</b><i data-txt="2">M67 破片手雷 ×4</i></div>
+  </div>
   <div id="killfeed"></div>
 </div>
 <div id="hitmark"><i></i><i></i><i></i><i></i></div>
@@ -137,10 +157,13 @@
   <div class="keys">
     <b>WASD</b><span>移动</span>
     <b>鼠标</b><span>视角</span>
-    <b>左键</b><span>射击</span>
+    <b>左键</b><span>射击 / 投掷</span>
     <b>右键</b><span>机瞄</span>
     <b>R</b><span>换弹</span>
-    <b>1 2 3 / 滚轮</b><span>切换武器</span>
+    <b>1</b><span>主武器（连按换型号）</span>
+    <b>2</b><span>副武器 · P9 手枪</span>
+    <b>3 / G</b><span>投掷武器 · 手雷</span>
+    <b>Q</b><span>主副快速切换</span>
     <b>Shift</b><span>冲刺</span>
     <b>空格</b><span>跳跃</span>
     <b>C</b><span>蹲下</span>
@@ -166,18 +189,18 @@
   <div class="warn" id="load-warn"></div>
 </div>
 
-<script src="three.min.js?v=20261201f"></script>
-<script src="js/RGBELoader.js?v=20261201f"></script>
-<script src="js/GLTFLoader.js?v=20261201f"></script>
-<script src="js/SkeletonUtils.js?v=20261201f"></script>
-<script src="js/CopyShader.js?v=20261201f"></script>
-<script src="js/Pass.js?v=20261201f"></script>
-<script src="js/ShaderPass.js?v=20261201f"></script>
-<script src="js/MaskPass.js?v=20261201f"></script>
-<script src="js/EffectComposer.js?v=20261201f"></script>
-<script src="js/RenderPass.js?v=20261201f"></script>
-<script src="js/LuminosityHighPassShader.js?v=20261201f"></script>
-<script src="js/UnrealBloomPass.js?v=20261201f"></script>
-<script src="game.js?v=20261201f"></script>
+<script src="three.min.js?v=20261201g"></script>
+<script src="js/RGBELoader.js?v=20261201g"></script>
+<script src="js/GLTFLoader.js?v=20261201g"></script>
+<script src="js/SkeletonUtils.js?v=20261201g"></script>
+<script src="js/CopyShader.js?v=20261201g"></script>
+<script src="js/Pass.js?v=20261201g"></script>
+<script src="js/ShaderPass.js?v=20261201g"></script>
+<script src="js/MaskPass.js?v=20261201g"></script>
+<script src="js/EffectComposer.js?v=20261201g"></script>
+<script src="js/RenderPass.js?v=20261201g"></script>
+<script src="js/LuminosityHighPassShader.js?v=20261201g"></script>
+<script src="js/UnrealBloomPass.js?v=20261201g"></script>
+<script src="game.js?v=20261201g"></script>
 </body>
 </html>

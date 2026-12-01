@@ -214,6 +214,12 @@ const MAT = {
   skinGlow: new THREE.MeshStandardMaterial({ color: 0x06222a, emissive: 0x2fd8ff, emissiveIntensity: 2.2, roughness: 0.3, metalness: 0.2 }),
   skinGlowWarm: new THREE.MeshStandardMaterial({ color: 0x2a1406, emissive: 0xff7a2e, emissiveIntensity: 1.8, roughness: 0.3, metalness: 0.2 }),
   skinSteel: new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.42, metalness: 0.60 }),
+  // 投掷物：哑光军绿壳 + 冷光带
+  nadeShell: new THREE.MeshStandardMaterial({ color: 0x46543a, roughness: 0.78, metalness: 0.18 }),
+  nadeShellRib: new THREE.MeshStandardMaterial({ color: 0x333f2a, roughness: 0.86, metalness: 0.14 }),
+  nadeGlow: new THREE.MeshStandardMaterial({ color: 0x0a2a33, emissive: 0x2fd8ff, emissiveIntensity: 1.15, roughness: 0.3, metalness: 0.2 }),
+  // 沙袋：粗帆布
+  sandbag: new THREE.MeshStandardMaterial({ color: 0x5d5c46, roughness: 0.97, metalness: 0.02 }),
   sleeve: new THREE.MeshStandardMaterial({ color: 0x22261f, roughness: 0.96, metalness: 0.02 }),
 };
 
@@ -293,13 +299,32 @@ function part(w, h, d, r, mat, x, y, z) {
 /* ===================== 武器模型 ===================== */
 /* 统一朝向：枪管指向 -Z */
 const WEAPONS = [
-  { id: 'ar', name: 'AR-7 突击步枪', magSize: 30, reserve: 120, fireRate: 0.105, auto: true,
+  { id: 'ar', name: 'AR-7 突击步枪', slot: 'primary', magSize: 30, reserve: 120, fireRate: 0.105, auto: true,
     dmgBody: 24, dmgHead: 68, recoil: 0.9, spread: 0.006, adsFov: 52, sfx: 'rifle' },
-  { id: 'smg', name: 'SMG-9 冲锋枪', magSize: 40, reserve: 160, fireRate: 0.068, auto: true,
+  { id: 'smg', name: 'SMG-9 冲锋枪', slot: 'primary', magSize: 40, reserve: 160, fireRate: 0.068, auto: true,
     dmgBody: 16, dmgHead: 42, recoil: 0.55, spread: 0.013, adsFov: 58, sfx: 'smg' },
-  { id: 'sr', name: 'SR-1 精确步枪', magSize: 5, reserve: 25, fireRate: 0.95, auto: false,
+  { id: 'sr', name: 'SR-1 精确步枪', slot: 'primary', magSize: 5, reserve: 25, fireRate: 0.95, auto: false,
     dmgBody: 85, dmgHead: 220, recoil: 2.2, spread: 0.0, adsFov: 26, sfx: 'sniper' },
+  /* 副武器：半自动手枪，15 发弹匣，出枪/换弹都快，主武器打空时的保命枪 */
+  { id: 'pistol', name: 'P9 手枪', slot: 'secondary', magSize: 15, reserve: 75, fireRate: 0.155, auto: false,
+    dmgBody: 21, dmgHead: 58, recoil: 0.8, spread: 0.010, adsFov: 60, sfx: 'pistol' },
 ];
+
+/* 槽位：0 主武器 / 1 副武器 / 2 投掷武器 */
+const SLOT_NAMES = ['主武器', '副武器', '投掷武器'];
+const PRIMARY_IDX = [0, 1, 2];       // 主武器可轮的三个型号
+const SECONDARY_IDX = 3;             // 副武器索引
+
+/* 投掷物：M67 破片手雷 */
+const NADE = {
+  name: 'M67 破片手雷', count: 4, max: 4,
+  fuse: 2.05,          // 出手后引信时长（秒）
+  radius: 8.5,         // 杀伤半径
+  dmgMax: 145,         // 圆心伤害
+  selfRadius: 6.0,     // 自伤半径
+  speed: 21.0,         // 出手初速
+  up: 3.4,             // 抛射仰角分量
+};
 
 function railTeeth(group, y, zStart, zEnd, count) {
   const step = (zEnd - zStart) / count;
@@ -362,7 +387,11 @@ function buildHands(weaponId) {
   };
 
   let rh, lh, re, le;
-  if (weaponId === 'sr') {
+  if (weaponId === 'pistol') {
+    // 双手握持：右手在握把，左手包到右手前下方（Weaver 站姿），肘部内收
+    rh = V(0.002, -0.112, 0.056); lh = V(-0.034, -0.142, -0.004);
+    re = V(0.145, -0.360, 0.375); le = V(-0.175, -0.322, 0.135);
+  } else if (weaponId === 'sr') {
     rh = V(0.002, -0.150, 0.080); lh = V(-0.004, -0.070, -0.330);
     re = V(0.150, -0.390, 0.400); le = V(-0.200, -0.330, 0.020);
   } else if (weaponId === 'smg') {
@@ -390,15 +419,16 @@ function skinAccents(g, opt) {
   const zc = o.zc !== void 0 ? o.zc : -0.10;
   const len = o.len || 0.22;
   const yTop = o.yTop !== void 0 ? o.yTop : 0.030;
+  const sx0 = o.sideX !== void 0 ? o.sideX : 0.032;
   // 两侧超薄冷光条
   for (const sx of [-1, 1]) {
-    g.add(part(0.004, 0.010, len, 0.001, MAT.skinGlow, sx * 0.032, yTop, zc));
+    g.add(part(0.004, 0.010, len, 0.001, MAT.skinGlow, sx * sx0, yTop, zc));
     // 侧面能量带
-    g.add(part(0.003, 0.020, 0.075, 0.001, MAT.skinGlow, sx * 0.0315, yTop - 0.030, zc + 0.03));
-    g.add(part(0.0025, 0.030, 0.022, 0.001, MAT.skinGlowWarm, sx * 0.0315, yTop - 0.008, zc - 0.085));
+    g.add(part(0.003, 0.020, 0.075, 0.001, MAT.skinGlow, sx * (sx0 - 0.0005), yTop - 0.030, zc + 0.03));
+    g.add(part(0.0025, 0.030, 0.022, 0.001, MAT.skinGlowWarm, sx * (sx0 - 0.0005), yTop - 0.008, zc - 0.085));
   }
   // 机匣顶部阳极压片
-  g.add(part(0.030, 0.006, len * 0.7, 0.002, MAT.skinTrim, 0, yTop + 0.016, zc + 0.02));
+  if (!o.noTop) g.add(part(0.030, 0.006, len * 0.7, 0.002, MAT.skinTrim, 0, yTop + 0.016, zc + 0.02));
   // 弹匣底板指示灯（挂在弹匣组下方，跟着弹匣一起动）
   if (g.userData.mag) {
     const plate = part(o.magW || 0.05, 0.008, 0.062, 0.002, MAT.skinGlowWarm, 0, o.magBottomY || -0.30, -0.04);
@@ -574,7 +604,374 @@ function buildSR() {
   return g;
 }
 
-const weaponBuilders = { ar: buildAR, smg: buildSMG, sr: buildSR };
+/* 副武器 P9：紧凑手枪。套筒独立成组，射击时后坐抽动，换弹时左手拉套筒上膛 */
+function buildPistol() {
+  const g = new THREE.Group();
+
+  // 套筒（含内部枪管），整体可后退
+  const slide = new THREE.Group();
+  slide.add(part(0.048, 0.050, 0.212, 0.006, MAT.skinBody, 0, 0.010, -0.058));
+  slide.add(part(0.038, 0.012, 0.150, 0.004, MAT.skinPlate, 0, 0.032, -0.066));
+  // 套筒尾部防滑齿
+  for (let i = 0; i < 5; i++) {
+    slide.add(part(0.050, 0.026, 0.005, 0.001, MAT.skinSteel, 0, 0.012, 0.012 + i * 0.0155));
+  }
+  // 准星（前）/ 照门（后）
+  slide.add(part(0.007, 0.013, 0.009, 0.001, MAT.skinSteel, 0, 0.042, -0.152));
+  slide.add(part(0.024, 0.011, 0.008, 0.001, MAT.skinSteel, 0, 0.042, 0.040));
+  // 抛壳口
+  slide.add(part(0.013, 0.017, 0.050, 0.002, MAT.dark, 0.026, 0.016, -0.028));
+  // VANGUARD 冷光条（套筒两侧）
+  for (const sx of [-1, 1]) {
+    slide.add(part(0.003, 0.008, 0.105, 0.001, MAT.skinGlow, sx * 0.0248, 0.001, -0.075));
+    slide.add(part(0.0025, 0.014, 0.020, 0.001, MAT.skinGlowWarm, sx * 0.0248, 0.020, 0.030));
+  }
+  g.add(slide);
+  g.userData.slide = slide;
+  g.userData.bolt = slide;
+
+  // 枪管口
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0125, 0.0125, 0.070, 18), MAT.skinSteel);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.010, -0.188); g.add(barrel);
+  // 套筒前端的收窄段，避免整体像一块方砖
+  g.add(part(0.040, 0.040, 0.024, 0.006, MAT.skinBody, 0, 0.012, -0.160));
+
+  // 机匣 / 框架
+  g.add(part(0.044, 0.042, 0.180, 0.006, MAT.skinPlate, 0, -0.030, -0.042));
+  g.add(part(0.050, 0.014, 0.070, 0.004, MAT.skinBody, 0, -0.036, -0.120)); // 防尘盖前段
+  // 扳机护圈 + 扳机
+  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0042, 6, 16), MAT.gunMetal);
+  guard.rotation.y = Math.PI / 2; guard.position.set(0, -0.072, -0.008); g.add(guard);
+  g.add(part(0.008, 0.024, 0.010, 0.002, MAT.skinSteel, 0, -0.070, -0.014));
+  // 握把（比标准弹匣更长，下端露出握拳外，换弹时才看得见弹匣底板）
+  const grip = part(0.042, 0.166, 0.066, 0.010, MAT.gunPoly, 0, -0.116, 0.074);
+  grip.rotation.x = 0.26; g.add(grip);
+  // 握把防滑纹（两侧）
+  for (let i = 0; i < 4; i++) {
+    const rx = part(0.044, 0.007, 0.050, 0.002, MAT.skinPlate, 0, -0.062 - i * 0.028, 0.070 + i * 0.0074);
+    rx.rotation.x = 0.26; g.add(rx);
+  }
+  // 套筒滑轨（左右两条极薄的亮面）
+  for (const sx of [-1, 1]) {
+    g.add(part(0.002, 0.006, 0.150, 0.001, MAT.skinTrim, sx * 0.0232, -0.006, -0.055));
+  }
+
+  // 枪皮通用装饰（此枪没有导轨，只取侧面光条与枪口光环）
+  skinAccents(g, { zc: -0.060, len: 0.150, yTop: 0.036, sideX: 0.0246, noTop: true,
+    muzzle: new THREE.Vector3(0, 0.010, -0.210) });
+
+  // 弹匣（独立组：换弹时抽出、掉地、再推入）
+  const magG = new THREE.Group();
+  magG.position.set(0, -0.152, 0.080);
+  const mag = part(0.036, 0.150, 0.054, 0.006, MAT.skinBody, 0, 0, 0);
+  mag.rotation.x = 0.26; magG.add(mag);
+  const base = part(0.046, 0.012, 0.064, 0.002, MAT.skinPlate, 0, -0.078, 0);
+  base.rotation.x = 0.26; magG.add(base);
+  // 弹匣底板指示灯
+  magG.add(part(0.020, 0.006, 0.026, 0.001, MAT.skinGlowWarm, 0, -0.084, 0.002));
+  g.add(magG);
+  g.userData.mag = magG;
+
+  g.userData.muzzle = new THREE.Vector3(0, 0.010, -0.222);
+  g.userData.hipPos = new THREE.Vector3(0.266, -0.252, -0.532);
+  g.userData.adsPos = new THREE.Vector3(0, -0.024, -0.445);
+  return g;
+}
+
+const weaponBuilders = { ar: buildAR, smg: buildSMG, sr: buildSR, pistol: buildPistol };
+
+/* ===================== 投掷物：手持模型 + 抛出 + 飞行 + 爆炸 ===================== */
+/* 手持：右手握雷，含前臂；挥臂动画由 gnadeHand 组的旋转/位移驱动 */
+function buildGrenadeVM() {
+  const g = new THREE.Group();
+  const handG = new THREE.Group();
+  g.add(handG);
+
+  const nade = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.046, 18, 14), MAT.nadeShell);
+  shell.scale.set(1, 1.15, 1);
+  nade.add(shell);
+  // 纵向压印槽（让雷体不是一颗光球）
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.052, 0.013), MAT.nadeShellRib);
+    rib.position.set(Math.cos(a) * 0.038, -0.006, Math.sin(a) * 0.038);
+    rib.rotation.y = -a;
+    nade.add(rib);
+  }
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.0048, 8, 20), MAT.skinPlate);
+  band.rotation.x = Math.PI / 2; band.position.y = 0.002; nade.add(band);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.025, 0.032, 14), MAT.skinPlate);
+  top.position.y = 0.058; nade.add(top);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.018, 12), MAT.skinSteel);
+  cap.position.y = 0.078; nade.add(cap);
+  // 保险握片
+  const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.092, 0.019), MAT.skinSteel);
+  spoon.position.set(0.037, 0.022, 0.008); spoon.rotation.z = 0.09; nade.add(spoon);
+  // 拉环
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.0032, 6, 16), MAT.skinSteel);
+  ring.position.set(-0.031, 0.068, 0.004); ring.rotation.y = 0.55; nade.add(ring);
+  // 冷光腰环 + 状态灯
+  const glow = new THREE.Mesh(new THREE.TorusGeometry(0.0425, 0.0038, 6, 22), MAT.nadeGlow);
+  glow.rotation.x = Math.PI / 2; glow.position.y = -0.022; nade.add(glow);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.0075, 8, 6), MAT.skinGlowWarm);
+  led.position.set(0, 0.030, -0.031); nade.add(led);
+  nade.position.set(0, 0.072, -0.036);
+  nade.rotation.set(0.18, 0.45, 0.12);
+  nade.scale.setScalar(1.12);
+  handG.add(nade);
+  g.userData.nade = nade;
+  g.userData.led = led;
+
+  // 右手包住雷体下缘
+  const hand = new THREE.Mesh(roundedBoxGeo(0.054, 0.094, 0.070, 0.015), MAT.glove);
+  hand.position.set(0.004, -0.004, 0.010); hand.rotation.set(0.26, 0.05, 0);
+  handG.add(hand);
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.038, 0.019), MAT.glove);
+    f.position.set(0.019, 0.026, 0.006 + (i - 1.5) * 0.016);
+    f.rotation.set(0.35, 0, 0.30);
+    handG.add(f);
+  }
+  const th = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.034, 0.017), MAT.glove);
+  th.position.set(-0.018, 0.014, -0.028); th.rotation.set(-0.35, 0, -0.5);
+  handG.add(th);
+
+  // 前臂 + 护腕
+  const wrist = new THREE.Vector3(0.004, 0.004, 0.008);
+  const elbow = new THREE.Vector3(0.150, -0.360, 0.400);
+  const dv = elbow.clone().sub(wrist), dn = dv.clone().normalize();
+  handG.add(limbBetween(wrist.clone().addScaledVector(dn, 0.030), elbow, 0.030, 0.040, MAT.sleeve));
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.026, 16), MAT.dark);
+  cuff.position.copy(wrist).addScaledVector(dn, 0.050);
+  cuff.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dn);
+  handG.add(cuff);
+
+  g.userData.handG = handG;
+  handG.scale.setScalar(1.18);
+  g.userData.hipPos = new THREE.Vector3(0.285, -0.250, -0.430);
+  g.userData.adsPos = new THREE.Vector3(0.285, -0.250, -0.430);
+  g.visible = false;
+  return g;
+}
+
+const liveNades = [];   // 飞行中的手雷
+const nadeFX = [];      // 爆炸特效
+
+/* 世界坐标下的手雷弹体（简化版，飞行中可见） */
+function buildNadeMesh() {
+  const g = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.052, 16, 12), MAT.nadeShell);
+  shell.scale.set(1, 1.15, 1); shell.castShadow = true;
+  g.add(shell);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.053, 0.005, 8, 18), MAT.skinPlate);
+  band.rotation.x = Math.PI / 2; g.add(band);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.020, 12), MAT.skinSteel);
+  cap.position.y = 0.062; g.add(cap);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.050, 0.004, 6, 18), MAT.nadeGlow);
+  ring.rotation.x = Math.PI / 2; ring.position.y = -0.024; g.add(ring);
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6),
+    new THREE.MeshStandardMaterial({ color: 0x2a1406, emissive: 0xff5a1e, emissiveIntensity: 3.0, roughness: 0.3 }));
+  led.position.set(0, 0.050, -0.048); g.add(led);
+  g.userData.led = led;
+  return g;
+}
+
+function throwGrenade() {
+  if (throwing || NADE.count <= 0 || !player.alive || dead) return;
+  throwing = true; throwT = 0; nadeReleased = false;
+  NADE.count--;
+  sfxTone(150, 0.10, 0.05, 'sine');
+  updateAmmoHUD(); updateLoadoutHUD();
+}
+
+/* 挥臂到出手点：生成世界弹体并给初速 */
+function releaseNade() {
+  if (nadeReleased) return;
+  nadeReleased = true;
+  const n = nadeVM && nadeVM.userData.nade;
+  const wp = new THREE.Vector3();
+  if (n) n.getWorldPosition(wp); else wp.copy(camera.position);
+  if (n) n.visible = false;
+
+  const mesh = buildNadeMesh();
+  mesh.position.copy(wp);
+  scene.add(mesh);
+
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const vel = dir.multiplyScalar(NADE.speed);
+  vel.y += NADE.up;
+  // 玩家自身移动惯性
+  liveNades.push({
+    mesh, vel, fuse: NADE.fuse,
+    spin: new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9),
+  });
+  sfxTone(520, 0.06, 0.05, 'triangle');
+}
+
+function updateThrow(dt) {
+  if (!throwing) return;
+  throwT += dt;
+  if (!nadeReleased && throwT >= 0.26) releaseNade();
+  if (throwT > 0.95) {
+    throwing = false; throwT = 0;
+    // 手里还有雷就重新握好
+    if (nadeVM) {
+      nadeVM.userData.nade.visible = NADE.count > 0;
+      nadeVM.userData.handG.rotation.set(0, 0, 0);
+      nadeVM.userData.handG.position.set(0, 0, 0);
+    }
+  }
+}
+
+function updateNades(dt) {
+  const B = CFG.world - 0.7;
+  for (let i = liveNades.length - 1; i >= 0; i--) {
+    const n = liveNades[i], p = n.mesh.position;
+    n.vel.y -= CFG.gravity * dt;
+    p.addScaledVector(n.vel, dt);
+
+    // 地面弹跳
+    if (p.y < 0.07) {
+      p.y = 0.07;
+      n.vel.y = Math.abs(n.vel.y) * 0.34;
+      n.vel.x *= 0.66; n.vel.z *= 0.66;
+      if (Math.abs(n.vel.y) < 0.6) n.vel.y = 0;
+    }
+    // 场地边界
+    if (p.x > B) { p.x = B; n.vel.x = -Math.abs(n.vel.x) * 0.45; }
+    if (p.x < -B) { p.x = -B; n.vel.x = Math.abs(n.vel.x) * 0.45; }
+    if (p.z > B) { p.z = B; n.vel.z = -Math.abs(n.vel.z) * 0.45; }
+    if (p.z < -B) { p.z = -B; n.vel.z = Math.abs(n.vel.z) * 0.45; }
+    // 掩体：圆-盒推出 + 反弹（只有没飞过箱顶时才挡）
+    for (const c of colliders) {
+      if (p.y > c.h + 0.05) continue;
+      if (p.x > c.minX && p.x < c.maxX && p.z > c.minZ && p.z < c.maxZ) {
+        const dxl = p.x - c.minX, dxr = c.maxX - p.x, dzl = p.z - c.minZ, dzr = c.maxZ - p.z;
+        const mn = Math.min(dxl, dxr, dzl, dzr);
+        if (mn === dxl) { p.x = c.minX - 0.03; n.vel.x = -Math.abs(n.vel.x) * 0.42; }
+        else if (mn === dxr) { p.x = c.maxX + 0.03; n.vel.x = Math.abs(n.vel.x) * 0.42; }
+        else if (mn === dzl) { p.z = c.minZ - 0.03; n.vel.z = -Math.abs(n.vel.z) * 0.42; }
+        else { p.z = c.maxZ + 0.03; n.vel.z = Math.abs(n.vel.z) * 0.42; }
+      }
+    }
+    // 翻滚
+    n.mesh.rotation.x += n.spin.x * dt;
+    n.mesh.rotation.y += n.spin.y * dt;
+    n.mesh.rotation.z += n.spin.z * dt;
+
+    // 引信倒数：灯越闪越快
+    n.fuse -= dt;
+    const k = 1 - Math.max(0, n.fuse) / NADE.fuse;
+    const hz = 5 + k * 22;
+    n.mesh.userData.led.material.emissiveIntensity = (Math.sin(n.fuse * hz * Math.PI * 2) > 0) ? 4.5 : 0.15;
+
+    if (n.fuse <= 0) {
+      explodeNade(p.clone());
+      scene.remove(n.mesh);
+      n.mesh.traverse(o => { if (o.isMesh) { o.geometry.dispose(); } });
+      liveNades.splice(i, 1);
+    }
+  }
+}
+
+const boomLight = new THREE.PointLight(0xffa860, 0, 30, 2);
+scene.add(boomLight);
+let boomLightT = 0;
+
+function explodeNade(pos) {
+  const center = pos.clone(); center.y = Math.max(0.35, pos.y);
+
+  // ---- 伤害：距离衰减 + 视线遮挡（躲在掩体后不掉血）----
+  let hitCount = 0;
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    const ep = e.pos.clone(); ep.y += 0.95;
+    const d = ep.distanceTo(center);
+    if (d > NADE.radius) continue;
+    const dirV = ep.clone().sub(center).normalize();
+    const from = center.clone().addScaledVector(dirV, 0.35);
+    if (!hasLOS(from, ep)) continue;
+    const fall = 1 - d / NADE.radius;
+    e.takeDamage(NADE.dmgMax * Math.pow(fall, 1.15), 'body');
+    // 冲击波击退（enemy.update 会把 group 位置同步到 pos）
+    e.pos.addScaledVector(dirV, fall * 0.85);
+    hitCount++;
+  }
+
+  // ---- 自伤 ----
+  const selfD = new THREE.Vector3(player.pos.x, 0.9, player.pos.z).distanceTo(center);
+  if (selfD < NADE.selfRadius) {
+    damagePlayer(Math.max(4, Math.round(52 * Math.pow(1 - selfD / NADE.selfRadius, 1.2))));
+  }
+
+  // ---- 震屏 ----
+  shakeAmt = Math.min(1.5, 0.5 + 0.75 * Math.max(0, 1 - selfD / 26));
+  shakeT = 0.6;
+
+  // ---- 音效 ----
+  sfxBoom();
+
+  // ---- 视觉：核心闪光 + 火球 + 地面冲击波 + 碎片 ----
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xffd79a, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false });
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), coreMat);
+  core.position.copy(center); scene.add(core);
+
+  const ballMat = new THREE.MeshBasicMaterial({ color: 0xff7a2e, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false });
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.60, 16, 12), ballMat);
+  ball.position.copy(center); scene.add(ball);
+
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0x8fe6ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.95, 40), ringMat);
+  ring.rotation.x = -Math.PI / 2; ring.position.set(center.x, 0.08, center.z); scene.add(ring);
+
+  const sparks = [];
+  const sparkGeo = new THREE.SphereGeometry(0.03, 5, 4);
+  for (let i = 0; i < 22; i++) {
+    const s = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color: 0xffb066, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false }));
+    s.position.copy(center);
+    s.userData.v = new THREE.Vector3(
+      (Math.random() - 0.5) * 16, Math.random() * 11 + 2, (Math.random() - 0.5) * 16);
+    scene.add(s); sparks.push(s);
+  }
+
+  boomLight.position.copy(center); boomLight.intensity = 34; boomLightT = 0.42;
+
+  nadeFX.push({ core, coreMat, ball, ballMat, ring, ringMat, sparks, life: 1.0, hitCount });
+}
+
+function updateNadeFX(dt) {
+  if (boomLightT > 0) {
+    boomLightT -= dt;
+    boomLight.intensity = Math.max(0, boomLight.intensity - dt * 130);
+  }
+  for (let i = nadeFX.length - 1; i >= 0; i--) {
+    const f = nadeFX[i];
+    f.life -= dt;
+    const t = 1 - Math.max(0, f.life);
+    const k = Math.min(1, t * 3.2);
+    f.core.scale.setScalar(1 + k * 2.6);
+    f.coreMat.opacity = Math.max(0, 0.88 - t * 3.4);
+    f.ball.scale.setScalar(1 + k * 3.4);
+    f.ballMat.opacity = Math.max(0, 0.72 - t * 2.0);
+    const rs = 1 + k * NADE.radius * 0.95;
+    f.ring.scale.setScalar(rs);
+    f.ringMat.opacity = Math.max(0, 0.7 - t * 1.4);
+    for (const s of f.sparks) {
+      s.userData.v.y -= 16 * dt;
+      s.position.addScaledVector(s.userData.v, dt);
+      if (s.position.y < 0.05) { s.position.y = 0.05; s.userData.v.set(0, 0, 0); }
+      s.material.opacity = Math.max(0, 1 - t * 1.6);
+    }
+    if (f.life <= 0) {
+      scene.remove(f.core); scene.remove(f.ball); scene.remove(f.ring);
+      f.core.geometry.dispose(); f.ball.geometry.dispose(); f.ring.geometry.dispose();
+      f.coreMat.dispose(); f.ballMat.dispose(); f.ringMat.dispose();
+      for (const s of f.sparks) { scene.remove(s); s.material.dispose(); }
+      nadeFX.splice(i, 1);
+    }
+  }
+}
 
 /* ===================== 环境 / 关卡 ===================== */
 const colliders = [];   // {minX,maxX,minZ,maxZ,h}
@@ -672,12 +1069,15 @@ function buildLevel() {
     for (let i = 0; i < 5 - row; i++) {
       const s = new THREE.Mesh(THREE.CapsuleGeometry
         ? new THREE.CapsuleGeometry(0.16, 0.30, 4, 8)
-        : new THREE.SphereGeometry(0.20, 8, 6), MAT.alloy);
+        : new THREE.SphereGeometry(0.20, 8, 6), MAT.sandbag);
       s.rotation.z = Math.PI / 2;
-      s.position.set(-4 + row * 0.02 + i * 0.42 - 0.8, 0.17 + row * 0.25, 26);
-      s.castShadow = true; scene.add(s);
+      s.rotation.y = (Math.random() - 0.5) * 0.22;
+      s.position.set(-4 + row * 0.02 + i * 0.42 - 0.8, 0.17 + row * 0.25, 26 + (Math.random() - 0.5) * 0.06);
+      s.castShadow = true; s.receiveShadow = true; scene.add(s);
+      worldMeshes.push(s);
     }
   }
+  colliders.push({ minX: -5.2, maxX: -0.5, minZ: 25.6, maxZ: 26.4, h: 0.85 });
 
   // 灯杆 + 冷光
   [[-20, -20], [20, -20], [-20, 20], [20, 20]].forEach(([x, z]) => {
@@ -1070,6 +1470,27 @@ function sfxTone(freq, dur, gain, type) {
 function sfxHit(head) { sfxTone(head ? 1450 : 720, 0.10, 0.16, 'square'); }
 function sfxHurt() { sfxTone(150, 0.22, 0.18, 'sawtooth'); }
 function sfxClick() { sfxTone(320, 0.05, 0.08, 'square'); }
+/* 手雷爆炸：低频冲击 + 噪声爆裂 + 余响 */
+function sfxBoom() {
+  if (!actx) return;
+  const t = actx.currentTime;
+  const src = actx.createBufferSource(); src.buffer = noiseBuffer(0.55);
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(1400, t);
+  lp.frequency.exponentialRampToValueAtTime(180, t + 0.5);
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.85, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+  src.connect(lp).connect(g).connect(actx.destination);
+  src.start(t); src.stop(t + 0.9);
+  // 次低频冲击
+  const o = actx.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(110, t);
+  o.frequency.exponentialRampToValueAtTime(28, t + 0.45);
+  const og = actx.createGain();
+  og.gain.setValueAtTime(0.7, t);
+  og.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+  o.connect(og).connect(actx.destination); o.start(t); o.stop(t + 0.6);
+}
 
 /* ===================== 玩家 ===================== */
 const player = {
@@ -1089,6 +1510,12 @@ const vmRoot = new THREE.Group();
 camera.add(vmRoot);
 const weaponModels = {};
 let curIdx = 0;
+let nadeMode = false;          // 是否手持投掷物
+let nadeVM = null;             // 投掷物视角模型
+let throwing = false, throwT = 0, nadeReleased = true;
+let primaryIdx = 0;            // 上一次使用的主武器索引
+let shakeT = 0, shakeAmt = 0;  // 爆炸震屏
+const NADE_IDLE = { recoil: 0, reloading: false, rt: 0, mag: 0, reserve: 0, cd: 0 };
 const wState = WEAPONS.map(w => ({ mag: w.magSize, reserve: w.reserve, cd: 0, reloading: false, rt: 0, recoil: 0 }));
 
 /* 枪口火光 */
@@ -1740,23 +2167,35 @@ function updatePlayer(dt) {
   camera.rotateY(player.yaw);
   camera.rotateX(player.pitch);
 
+  // 爆炸震屏
+  if (shakeT > 0) {
+    shakeT -= dt;
+    const a = Math.max(0, shakeT) * shakeAmt * 0.055;
+    camera.position.x += (Math.random() - 0.5) * a;
+    camera.position.y += (Math.random() - 0.5) * a;
+    camera.position.z += (Math.random() - 0.5) * a * 0.6;
+    camera.rotateZ((Math.random() - 0.5) * a * 0.55);
+    camera.rotateX((Math.random() - 0.5) * a * 0.35);
+  }
+
   const stanceEl = document.getElementById('stance');
   if (stanceEl) stanceEl.style.opacity = crouching ? '1' : '0';
 
-  // 机瞄 FOV
+  // 机瞄 FOV（投掷状态不机瞄）
   const w = WEAPONS[curIdx];
-  const targetFov = ads ? w.adsFov : 78;
+  const targetFov = (ads && !nadeMode) ? w.adsFov : 78;
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
   camera.updateProjectionMatrix();
 
   // 视角模型位置
-  const wm = weaponModels[w.id];
+  const wm = nadeMode ? nadeVM : weaponModels[w.id];
   if (wm) {
-    const goal = ads ? wm.userData.adsPos : wm.userData.hipPos;
+    const aiming = ads && !nadeMode;
+    const goal = aiming ? wm.userData.adsPos : wm.userData.hipPos;
     const moving = move.lengthSq() > 0;
     bobT += dt * (moving ? (sprinting ? 13 : 8.5) : 1.6);
-    const bobAmt = ads ? 0.0012 : (moving ? 0.011 : 0.0035);
-    const st = wState[curIdx];
+    const bobAmt = aiming ? 0.0012 : (moving ? 0.011 : 0.0035);
+    const st = nadeMode ? NADE_IDLE : wState[curIdx];
     // 每帧重算目标位置，避免偏移量累加漂移
     vmTmp.copy(goal);
     vmTmp.y += Math.sin(bobT) * bobAmt;
@@ -1783,11 +2222,22 @@ function updatePlayer(dt) {
     }
     vmRoot.position.lerp(vmTmp, Math.min(1, dt * 14));
     vmRoot.rotation.x = st.recoil * 0.11 + Math.sin(bobT * 0.5) * 0.004 + (1 - pull) * 0.10 + reloadDip * 0.09;
-    vmRoot.rotation.z = ads ? 0 : Math.sin(bobT * 0.5) * 0.006;
+    vmRoot.rotation.z = aiming ? 0 : Math.sin(bobT * 0.5) * 0.006;
     // 摆头
     swayX += (-mouseDX * 0.00055 - swayX) * Math.min(1, dt * 9);
     swayY += (mouseDY * 0.00055 - swayY) * Math.min(1, dt * 9);
     vmRoot.rotation.y = swayX * 1.6 + 0.06;   // 基础偏转：枪托甩到画面右下、枪口收向准心
+
+    // 投掷挥臂：后引 → 挥出 → 收回（出手点在 0.26s）
+    if (nadeMode && nadeVM) {
+      const hg = nadeVM.userData.handG;
+      const sm = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+      const t = throwing ? throwT : 0;
+      const back = sm(t / 0.24) * (1 - sm((t - 0.26) / 0.16));
+      const fwd = sm((t - 0.24) / 0.13) * (1 - sm((t - 0.42) / 0.45));
+      hg.position.set(0, -0.020 * back + 0.028 * fwd, 0.032 * back - 0.055 * fwd);
+      hg.rotation.set(0.26 * back - 0.42 * fwd, -0.10 * fwd, 0.10 * back);
+    }
   }
   mouseDX *= 0.88; mouseDY *= 0.88;
 }
@@ -1803,9 +2253,10 @@ const SCREEN_CENTER = new THREE.Vector2(0, 0);
 function currentWeaponState() { return wState[curIdx]; }
 
 function startReload() {
+  if (nadeMode) return;
   const st = currentWeaponState(), w = WEAPONS[curIdx];
   if (st.reloading || st.mag >= w.magSize || st.reserve <= 0) return;
-  st.rdur = w.id === 'sr' ? 2.6 : w.id === 'smg' ? 1.7 : 2.0;
+  st.rdur = w.id === 'sr' ? 2.6 : w.id === 'smg' ? 1.7 : w.id === 'pistol' ? 1.35 : 2.0;
   st.reloading = true; st.rt = st.rdur;
   sfxClick();
   if (st.mag === 0) $('reload-hint').style.opacity = 0;
@@ -1922,22 +2373,94 @@ function addKillFeed(txt) {
 
 /* ===================== UI ===================== */
 function updateAmmoHUD() {
-  const st = currentWeaponState(), w = WEAPONS[curIdx];
+  const w = WEAPONS[curIdx];
+  if (nadeMode) {
+    $('ammo-mag').textContent = NADE.count;
+    $('ammo-res').textContent = '枚';
+    $('weapon-name').textContent = SLOT_NAMES[2] + ' · ' + NADE.name;
+    $('reload-hint').textContent = NADE.count > 0 ? '左键投掷' : '手雷已用尽';
+    $('reload-hint').style.opacity = 1;
+    updateLoadoutHUD();
+    return;
+  }
+  const st = currentWeaponState();
   $('ammo-mag').textContent = st.mag;
   $('ammo-res').textContent = '/' + st.reserve;
-  $('weapon-name').textContent = w.name;
+  $('weapon-name').textContent = SLOT_NAMES[w.slot === 'secondary' ? 1 : 0] + ' · ' + w.name;
+  $('reload-hint').textContent = '按 R 换弹';
   $('reload-hint').style.opacity = (st.mag === 0 && !st.reloading) ? 1 : 0;
+  updateLoadoutHUD();
 }
 
-function switchWeapon(i) {
-  if (i === curIdx || i < 0 || i >= WEAPONS.length) return;
+/* 右下角三槽位面板：主武器 / 副武器 / 投掷武器 */
+function updateLoadoutHUD() {
+  const box = $('loadout');
+  if (!box) return;
+  const cur = nadeMode ? 2 : (WEAPONS[curIdx].slot === 'secondary' ? 1 : 0);
+  const rows = box.querySelectorAll('.slot');
+  rows.forEach((r, i) => r.classList.toggle('on', i === cur));
+  const p = WEAPONS[primaryIdx];
+  box.querySelector('[data-txt="0"]').textContent = p.name;
+  box.querySelector('[data-txt="1"]').textContent = WEAPONS[SECONDARY_IDX].name;
+  box.querySelector('[data-txt="2"]').textContent = NADE.name + ' ×' + NADE.count;
+}
+
+function setViewModel(id) {
+  Object.values(weaponModels).forEach(m => m.visible = false);
+  if (nadeVM) nadeVM.visible = false;
+  if (id === 'nade') {
+    if (!nadeVM) return;
+    nadeVM.visible = true;
+    nadeVM.userData.nade.visible = NADE.count > 0;
+    return;
+  }
+  const m = weaponModels[id];
+  if (m) m.visible = true;
+}
+
+function switchWeapon(i, silent) {
+  if (i < 0 || i >= WEAPONS.length) return;
+  if (i === curIdx && !nadeMode) return;
   const st = wState[i];
   st.reloading = false;
-  Object.values(weaponModels).forEach(m => m.visible = false);
+  const prev = weaponModels[WEAPONS[curIdx].id];
+  if (prev) resetReloadPose(prev);
   curIdx = i;
-  const m = weaponModels[WEAPONS[i].id];
-  m.visible = true;
-  st.cd = 0.18;
+  nadeMode = false;
+  if (WEAPONS[i].slot === 'primary') primaryIdx = i;
+  setViewModel(WEAPONS[i].id);
+  st.cd = Math.max(st.cd, 0.18);
+  updateAmmoHUD();
+  if (!silent) sfxClick();
+}
+
+/* 切槽：0 主武器（重复按在同一槽内轮换型号） / 1 副武器 / 2 投掷武器 */
+function selectSlot(slot) {
+  if (!started || dead || !player.alive) return;
+  if (slot === 0) {
+    if (!nadeMode && WEAPONS[curIdx].slot === 'primary') {
+      const k = PRIMARY_IDX.indexOf(curIdx);
+      switchWeapon(PRIMARY_IDX[(k + 1) % PRIMARY_IDX.length]);
+    } else {
+      switchWeapon(primaryIdx);
+    }
+  } else if (slot === 1) {
+    switchWeapon(SECONDARY_IDX);
+  } else {
+    enterNadeMode();
+  }
+}
+
+function enterNadeMode() {
+  if (nadeMode) return;
+  if (NADE.count <= 0) { sfxTone(140, 0.09, 0.05, 'square'); updateAmmoHUD(); return; }
+  if (throwing) return;
+  const st = currentWeaponState();
+  st.reloading = false;
+  const m = weaponModels[WEAPONS[curIdx].id];
+  if (m) resetReloadPose(m);
+  nadeMode = true;
+  setViewModel('nade');
   updateAmmoHUD();
   sfxClick();
 }
@@ -2001,9 +2524,11 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyC' && started && !dead && player.alive) { player.crouch = !player.crouch; e.preventDefault(); }
-  if (e.code === 'Digit1') switchWeapon(0);
-  if (e.code === 'Digit2') switchWeapon(1);
-  if (e.code === 'Digit3') switchWeapon(2);
+  if (e.code === 'Digit1') selectSlot(0);
+  if (e.code === 'Digit2') selectSlot(1);
+  if (e.code === 'Digit3') selectSlot(2);
+  if (e.code === 'KeyG') selectSlot(2);
+  if (e.code === 'KeyQ') selectSlot(nadeMode || WEAPONS[curIdx].slot === 'primary' ? 1 : 0);
   if (e.code === 'Escape' && started && !dead) pause();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
@@ -2030,7 +2555,9 @@ addEventListener('mouseup', e => {
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('wheel', e => {
   if (!locked) return;
-  switchWeapon((curIdx + (e.deltaY > 0 ? 1 : -1) + WEAPONS.length) % WEAPONS.length);
+  const cur = nadeMode ? 2 : (WEAPONS[curIdx].slot === 'secondary' ? 1 : 0);
+  const next = (cur + (e.deltaY > 0 ? 1 : -1) + 3) % 3;
+  selectSlot(next);
 }, { passive: true });
 
 document.addEventListener('pointerlockchange', () => {
@@ -2158,6 +2685,7 @@ function startGame() {
   $('loading').classList.add('hide');
   setTimeout(() => $('loading').classList.add('none'), 620);
   updateAmmoHUD();
+  updateLoadoutHUD();
   animate();
 }
 
@@ -2175,6 +2703,11 @@ function buildWeapons() {
     weaponModels[w.id] = m;
     vmRoot.add(m);
   });
+
+  // 投掷物视角模型（默认隐藏，切到 3 号槽才显示）
+  nadeVM = buildGrenadeVM();
+  nadeVM.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
+  vmRoot.add(nadeVM);
 
   vmRoot.position.copy(weaponModels.ar.userData.hipPos);
   vmRoot.scale.setScalar(0.55);
@@ -2211,6 +2744,8 @@ function animate() {
   }
 
   updateFX(dt);
+  updateNades(dt);
+  updateNadeFX(dt);
   // 枪口火焰衰减
   if (muzzleSprite.material.opacity > 0) {
     muzzleSprite.material.opacity = Math.max(0, muzzleSprite.material.opacity - dt * 18);
@@ -2300,9 +2835,27 @@ function resetReloadPose(m) {
 }
 
 function updateWeaponState(dt) {
+  updateThrow(dt);
+
+  // 投掷状态：左键出手，右键无效
+  if (nadeMode) {
+    if (mouseDown && !prevMouseDown) throwGrenade();
+    prevMouseDown = mouseDown;
+    return;
+  }
+
   const st = currentWeaponState(), w = WEAPONS[curIdx];
   st.cd -= dt;
   st.recoil = Math.max(0, st.recoil - dt * 4.2);
+
+  // 手枪：套筒随后坐抽动（换弹时由时间轴接管）
+  if (w.id === 'pistol' && !st.reloading) {
+    const sl = weaponModels.pistol && weaponModels.pistol.userData.slide;
+    if (sl) {
+      const r0 = sl.userData.restZ !== void 0 ? sl.userData.restZ : (sl.userData.restZ = sl.position.z);
+      sl.position.z = r0 + st.recoil * 0.042;
+    }
+  }
 
   if (st.reloading) {
     st.rt -= dt;
@@ -2339,6 +2892,13 @@ window.__SP = { THREE, scene, camera, renderer, enemies, weaponModels, vmRoot, s
   player, keys, updatePlayer, damagePlayer, colliders, collideXZ,
   get locked() { return locked; }, set locked(v) { locked = v; },
   get started() { return started; }, set started(v) { started = v; },
-  startReload, reloadPose, resetReloadPose, updateWeaponState, wState };
+  startReload, reloadPose, resetReloadPose, updateWeaponState, wState,
+  selectSlot, switchWeapon, throwGrenade, releaseNade, explodeNade, updateNadeFX, updateNades,
+  NADE, liveNades, nadeFX, updateAmmoHUD, updateLoadoutHUD,
+  get nadeVM() { return nadeVM; },
+  get nadeMode() { return nadeMode; }, set nadeMode(v) { nadeMode = v; },
+  get throwing() { return throwing; }, set throwing(v) { throwing = v; },
+  get throwT() { return throwT; }, set throwT(v) { throwT = v; },
+  get curIdx() { return curIdx; } };
 
 })();
