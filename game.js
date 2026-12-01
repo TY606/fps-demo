@@ -8,6 +8,9 @@
 const $ = id => document.getElementById(id);
 
 /* ---------------- 配置 ---------------- */
+let suppress = 0;              // 玩家被压制的程度 0..1
+const _supV = new THREE.Vector3();
+
 const CFG = {
   world: 46,
   playerHeight: 1.7,
@@ -2606,6 +2609,9 @@ class Enemy {
     this.fireCd = 0;
     this.hitT = 0; this.recoilKick = 0;
     // 掩体节拍：缩回 → 探头开火窗口 → 缩回，让行为可读
+    this.suppress = 0;
+    this.role = 'bound';
+    this.pairT = 3 + Math.random() * 3;
     this.postureT = 0.8 + Math.random() * 1.2;
     this.peeking = false;
     this.crouchV = 0;
@@ -2940,7 +2946,8 @@ class Enemy {
     this.fireCd = 0.1;
     this.recoilKick = 1;
     const acc = Math.max(0.14, 0.52 - dist * 0.014);
-    if (Math.random() < acc) damagePlayer(this.t.dmg * (dist > 18 ? 0.7 : 1));
+    if (Math.random() < acc) { damagePlayer(this.t.dmg * (dist > 18 ? 0.7 : 1)); suppress = Math.min(1, suppress + 0.30); }
+    else suppress = Math.min(1, suppress + 0.20);
   }
 
   update(dt) {
@@ -2949,7 +2956,7 @@ class Enemy {
       // 倒地
       this.group.rotation.z = Math.min(Math.PI / 2, this.group.rotation.z + dt * 4.2);
       this.group.position.y = Math.max(-0.25, this.group.position.y - dt * 0.35);
-      if (this.deadT > 5) this.respawn();
+      if (this.deadT > 10 && this.group.visible) { this.group.visible = false; this.gone = true; }
       return;
     }
     const to = new THREE.Vector3().subVectors(player.pos, this.pos);
@@ -2979,7 +2986,7 @@ class Enemy {
           this.postureT -= dt;
           if (this.postureT <= 0) {
             this.peeking = !this.peeking;
-            this.postureT = this.peeking ? (0.85 + Math.random() * 0.65) : (1.5 + Math.random() * 1.8);
+            this.postureT = this.peeking ? (0.85 + Math.random() * 0.65) : (1.5 + Math.random() * 1.8 + this.suppress * 2.8);
             if (this.peeking) this.attackCd = 0;
           }
           this.crouchV += ((this.peeking ? 0 : 1) - this.crouchV) * Math.min(1, dt * 6.5);
@@ -2991,8 +2998,12 @@ class Enemy {
         }
       } else this.state = 'chase';
     } else if (this.state === 'chase') {
+      // 双人协同：一人原地压制、一人前出占据更近的掩体，几秒后交换
+      this.pairT -= dt;
+      if (this.pairT <= 0) { this.role = this.role === 'base' ? 'bound' : 'base'; this.pairT = 4.5 + Math.random() * 2.5; }
+      const push = this.role === 'bound' ? 1.35 : 0.22;
       if (dist > 12) {
-        this.pos.addScaledVector(dir, this.t.speed * dt); moving = true;
+        this.pos.addScaledVector(dir, this.t.speed * push * dt); moving = true;
       } else if (dist < 4) {
         this.pos.addScaledVector(dir, -this.t.speed * 0.75 * dt); moving = true;
       } else {
@@ -3025,6 +3036,7 @@ class Enemy {
       moving = true;
     }
 
+    this.suppress = Math.max(0, this.suppress - dt * 0.52);
     this.pos.x = THREE.MathUtils.clamp(this.pos.x, -CFG.world + 2, CFG.world - 2);
     this.pos.z = THREE.MathUtils.clamp(this.pos.z, -CFG.world + 2, CFG.world - 2);
     // 与掩体/集装箱做圆形碰撞，避免身体插进箱体
@@ -3323,6 +3335,10 @@ function updatePlayer(dt) {
     player.pos.y += (eyeH - player.pos.y) * Math.min(1, dt * 11);
   }
 
+  suppress = Math.max(0, suppress - dt * 0.40);
+  const sFx = document.getElementById('suppressFx');
+  if (sFx) sFx.style.opacity = (suppress * 0.62).toFixed(3);
+
   // 脱战回血（6 秒未受伤开始缓慢恢复）
   if (performance.now() - lastHurtT > 6000 && player.hp < 100) {
     player.hp = Math.min(100, player.hp + 9 * dt);
@@ -3456,7 +3472,7 @@ function shoot() {
   setTimeout(() => { muzzleLight.intensity = 0; }, 55);
 
   // 射线
-  const spread = ads ? w.spread * 0.25 : w.spread;
+  const spread = (ads ? w.spread * 0.25 : w.spread) * (1 + suppress * 1.5);
   const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   if (spread > 0) {
     dir.x += (Math.random() - 0.5) * spread * 2;
@@ -3465,6 +3481,7 @@ function shoot() {
   }
   raycaster.set(camera.position, dir);
   raycaster.far = 200;
+  addSuppressNear(dir, camera.position);
 
   const targets = enemyHitboxes.filter(h => h.parent && h.userData.enemy.alive);
   const hits = raycaster.intersectObjects(targets, false);
@@ -3505,6 +3522,18 @@ function showHitmark(head) {
     i.style.height = head ? '12px' : '9px';
   });
   setTimeout(() => { hm.style.opacity = 0; }, head ? 130 : 80);
+}
+
+function addSuppressNear(dir, origin) {
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    _supV.set(e.pos.x - origin.x, 0, e.pos.z - origin.z);
+    const proj = _supV.x * dir.x + _supV.z * dir.z;
+    if (proj < 2 || proj > 48) continue;
+    const px = _supV.x - dir.x * proj, pz = _supV.z - dir.z * proj;
+    const perp = Math.sqrt(px * px + pz * pz);
+    if (perp < 1.75) e.suppress = Math.min(1, e.suppress + 0.32 * (1 - perp / 1.75));
+  }
 }
 
 function damagePlayer(d) {
@@ -3999,13 +4028,70 @@ function buildWeapons() {
   vmRim.position.set(-0.20, 0.24, -0.75); camera.add(vmRim);
 }
 
+/* 三波递进：数量、构成、活动纵深同时升级。波间 7 秒喘息用来回血和重新选位。 */
+const WAVES = [
+  { label: '接触战', spots: [[-7, 6, 'rifle'], [8, -1, 'smg'], [-16, -9, 'smg'], [21, -3, 'rifle']] },
+  { label: '压制', spots: [[-4, -21, 'rifle'], [15, -14, 'heavy'], [-20, -23, 'smg'], [6, -26, 'rifle'], [30, -8, 'smg']] },
+  { label: '纵深清剿', spots: [[2, -34, 'heavy'], [-20, -23, 'heavy'], [6, -33, 'smg'], [-16, -9, 'rifle'], [21, -3, 'smg'], [15, -14, 'rifle']] },
+];
+let waveIdx = -1, wavePhase = 'idle', waveGap = 0;
+
+function spawnWave(i) {
+  const w = WAVES[i];
+  enemies.length = 0;
+  w.spots.forEach(([x, z, t]) => enemies.push(new Enemy(x, z, t)));
+  wavePhase = 'fighting';
+  const el = document.getElementById('waveHud');
+  if (el) {
+    el.style.opacity = 1;
+    el.querySelector('.n').textContent = (i + 1) + ' / ' + WAVES.length;
+    el.querySelector('.l').textContent = w.label;
+  }
+}
+
 function spawnEnemies() {
-  const spots = [
-    // 沿堆场中央走廊纵深布置，保证玩家一进图就能看到人，而不是全被集装箱挡住
-    [-7, 6, 'rifle'], [8, -1, 'smg'], [-16, -9, 'rifle'], [15, -14, 'heavy'],
-    [-4, -21, 'smg'], [21, -3, 'rifle'], [-20, -23, 'heavy'], [6, -33, 'smg'],
-  ];
-  spots.forEach(([x, z, t]) => enemies.push(new Enemy(x, z, t)));
+  waveIdx = 0;
+  spawnWave(0);
+}
+
+function updateWaves(dt) {
+  if (wavePhase === 'fighting') {
+    if (enemies.length && enemies.every(e => !e.alive)) {
+      wavePhase = 'gap'; waveGap = 7;
+      const el = document.getElementById('waveHud');
+      if (el) { el.querySelector('.l').textContent = '波次肃清 · 补给窗口'; }
+      player.hp = Math.min(100, player.hp + 28);
+      document.getElementById('hp-num').textContent = Math.round(player.hp);
+      document.getElementById('hp-fill').style.width = player.hp + '%';
+    }
+  } else if (wavePhase === 'gap') {
+    waveGap -= dt;
+    const el = document.getElementById('waveHud');
+    if (el) el.querySelector('.n').textContent = Math.ceil(Math.max(0, waveGap)) + 's';
+    if (waveGap <= 0) {
+      waveIdx++;
+      if (waveIdx >= WAVES.length) victory();
+      else spawnWave(waveIdx);
+    }
+  }
+}
+
+function victory() {
+  wavePhase = 'won';
+  const el = document.getElementById('waveHud');
+  if (el) el.style.opacity = 0;
+  if (document.pointerLockElement) document.exitPointerLock();
+  const p = document.getElementById('panel');
+  p.querySelector('h1').innerHTML = 'AREA <em>SECURED</em>';
+  p.querySelector('.sub').innerHTML = '三波目标全部肃清<br>击毙 ' + kills + ' · 命中率 ' + hitRate() + '%';
+  document.getElementById('start-btn').textContent = '再来一局';
+  p.classList.remove('none');
+  document.getElementById('crosshair').style.opacity = 0;
+  started = false;
+}
+
+function hitRate() {
+  return shotsFired ? Math.round(shotsHit / shotsFired * 100) : 0;
 }
 
 const NO_POST = /[?&]nopost=1/.test(location.search);
@@ -4018,6 +4104,7 @@ function animate() {
     updatePlayer(dt);
     updateWeaponState(dt);
     enemies.forEach(e => e.update(dt));
+    updateWaves(dt);
   } else {
     enemies.forEach(e => { if (e.mixer) e.mixer.update(dt * 0.35); });
   }
@@ -4178,6 +4265,7 @@ window.__SP = { THREE, scene, camera, renderer, enemies, weaponModels, vmRoot, s
   get composer(){return composer;}, get bloom(){return bloomPass;}, sun, hemi, MAT,
   player, keys, updatePlayer, damagePlayer, colliders, collideXZ,
   get locked() { return locked; }, set locked(v) { locked = v; },
+  updateWaves, get wavePhase() { return wavePhase; }, get waveIdx() { return waveIdx; }, victory,
   get started() { return started; }, set started(v) { started = v; },
   startReload, reloadPose, resetReloadPose, updateWeaponState, wState,
   selectSlot, switchWeapon, throwGrenade, releaseNade, explodeNade, updateNadeFX, updateNades,
