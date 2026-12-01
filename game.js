@@ -1819,8 +1819,8 @@ function buildYard() {
       }
     }, 1, 1);
 
-    const drumMat = new THREE.MeshLambertMaterial({ map: makeDrumTex(0x39424a, 1.3) });
-    const drumMat2 = new THREE.MeshLambertMaterial({ map: makeDrumTex(0x5a3a24, 2.0) });
+    const drumMat = new THREE.MeshLambertMaterial({ map: makeDrumTex(0x39424a, 1.3), color: new THREE.Color(0xb6bcc2).convertSRGBToLinear() });
+    const drumMat2 = new THREE.MeshLambertMaterial({ map: makeDrumTex(0x462c1a, 2.0), color: new THREE.Color(0xb0a496).convertSRGBToLinear() });
     const drumCapMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x1b2024).convertSRGBToLinear() });
     const dg = new THREE.CylinderGeometry(0.29, 0.29, 0.88, 24);
     [[2.6, 16.2, 0], [3.2, 16.9, 1], [2.5, 17.6, 1], [-3.4, 15.6, 0]].forEach(([x, z, k], i) => {
@@ -1867,7 +1867,7 @@ function buildYard() {
         ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 5, 1 + Math.random() * 3);
       }
     }, 1, 1);
-    const palMat = new THREE.MeshLambertMaterial({ map: woodTex });
+    const palMat = new THREE.MeshLambertMaterial({ map: woodTex, color: new THREE.Color(0x8a7f68).convertSRGBToLinear() });
     for (let i = 0; i < 3; i++) {
       const p2 = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.14, 0.96), palMat);
       p2.position.set(-4.6, 0.09 + i * 0.16, 17.2); p2.rotation.y = 0.12;
