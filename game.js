@@ -23,6 +23,8 @@ const CFG = {
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// 硬边 PCF 在箱体边缘是锯齿状的"剪纸感"，软边才像真实光照
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputEncoding = THREE.sRGBEncoding;
@@ -1301,7 +1303,7 @@ MAT.asphalt.envMapIntensity = 0.10;
 MAT.contSteel = new THREE.MeshStandardMaterial({ color: 0x4a4f52, roughness: 0.52, metalness: 0.85 });
 MAT.zinc = new THREE.MeshStandardMaterial({ color: 0x8d949a, roughness: 0.38, metalness: 0.9 });
 MAT.rubberDark = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.96, metalness: 0.03 });
-MAT.hazardY = new THREE.MeshStandardMaterial({ color: 0xb08a1e, roughness: 0.78, metalness: 0.10 });
+MAT.hazardY = new THREE.MeshStandardMaterial({ color: 0x7a5c11, roughness: 0.82, metalness: 0.10 });
 MAT.hazardK = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.82, metalness: 0.10 });
 MAT.ropeSteel = new THREE.MeshStandardMaterial({ color: 0x585650, roughness: 0.62, metalness: 0.72 });
 MAT.sodiumLight = new THREE.MeshStandardMaterial({ color: 0x3a2a12, emissive: 0xffb257, emissiveIntensity: 2.4, roughness: 0.4 });
@@ -1403,11 +1405,56 @@ function buildYard() {
   const W = CFG.world;
 
   /* ── 地面：湿沥青 ── */
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W * 3.2, W * 3.2), MAT.asphalt);
+  // 地面只铺到岸线（z = -52），再往外就是水
+  const SHORE_Z = -118;
+  const floorDepth = W * 3.2;
+  const floorLen = W * 4.4;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(floorDepth, floorLen), MAT.asphalt);
   floor.rotation.x = -Math.PI / 2;
+  floor.position.z = SHORE_Z + floorLen / 2;
   floor.receiveShadow = true;
   scene.add(floor);
   worldMeshes.push(floor);
+
+  /* 海面：岸桥之外就是水。一块低粗糙度的大平面，反射黄昏天空，
+     没有这道水线，远处永远是一团雾，看不出这是"码头" */
+  const seaMat = new THREE.MeshStandardMaterial({
+    color: 0x0a1119, roughness: 0.22, metalness: 0.55,
+  });
+  seaMat.color.convertSRGBToLinear();
+  seaMat.envMapIntensity = 0.85;
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(W * 9, W * 3.4), seaMat);
+  sea.rotation.x = -Math.PI / 2;
+  sea.position.set(0, -2.2, SHORE_Z - W * 1.7);
+  scene.add(sea);
+  worldMeshes.push(sea);
+
+  /* 岸壁：码头边沿的混凝土护岸 + 黄黑警示条 + 系缆桩。
+     走到地图边缘能看见水，才立得住"这是海边码头" */
+  const quayMat = new THREE.MeshStandardMaterial({ color: 0x3b3d3a, roughness: 0.92, metalness: 0.05 });
+  quayMat.color.convertSRGBToLinear();
+  const quay = new THREE.Mesh(new THREE.BoxGeometry(W * 4.2, 2.6, 1.6), quayMat);
+  quay.position.set(0, -0.62, SHORE_Z - 0.8);
+  quay.receiveShadow = true; quay.castShadow = true;
+  scene.add(quay); worldMeshes.push(quay);
+  // 顶沿黄黑警示带
+  for (let x = -W * 2.1; x < W * 2.1; x += 1.9) {
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.16, 0.3),
+      (Math.round(x / 1.9) % 2) ? MAT.hazardY : MAT.hazardK);
+    seg.position.set(x + 0.95, 0.72, SHORE_Z - 0.05);
+    scene.add(seg);
+  }
+  // 系缆桩
+  const bollardG = new THREE.CylinderGeometry(0.17, 0.24, 0.62, 10);
+  const bollardCap = new THREE.SphereGeometry(0.19, 10, 6);
+  for (let x = -W * 2; x <= W * 2; x += 13) {
+    const b = new THREE.Mesh(bollardG, MAT.contSteel);
+    b.position.set(x, 0.31, SHORE_Z + 1.3);
+    b.castShadow = true; scene.add(b); worldMeshes.push(b);
+    const cp = new THREE.Mesh(bollardCap, MAT.contSteel);
+    cp.position.set(x, 0.62, SHORE_Z + 1.3);
+    cp.scale.y = 0.55; scene.add(cp);
+  }
 
   /* 积水：实心面片 + 低粗糙度 + 环境反射。贴图里画的"深色水渍"永远是哑光的，
      只有真的反射天空，才看得出这是一滩水 */
@@ -1504,7 +1551,7 @@ function buildYard() {
   dome.renderOrder = -10;
   scene.add(dome);
   scene.background = null;
-  scene.fog = new THREE.FogExp2(0x6d6a62, 0.0155);
+  scene.fog = new THREE.FogExp2(0x6d6a62, 0.0112);
 
   /* ── 远景天际线：集装箱堆场 + 门机剪影 + 城市 ── */
   const cityTex = canvasTex(1024, (ctx, s) => {
@@ -1551,46 +1598,131 @@ function buildYard() {
   }
 
   /* ── 岸桥（门机）：码头最有辨识度的轮廓，雾里立三座就够了 ── */
+  /* 岸桥：真实 STS 桥吊是一套桁架，不是几个方盒子。
+     140 米外看不到细节，但剪影必须对——A 型门架 + 高塔 + 大梁 + 拉杆 */
+  const CRANE_STEEL = new THREE.MeshStandardMaterial({ color: 0x3e4a52, roughness: 0.66, metalness: 0.72 });
+  CRANE_STEEL.color.convertSRGBToLinear();
+  CRANE_STEEL.envMapIntensity = 0.22;
+  const CRANE_DARK = new THREE.MeshStandardMaterial({ color: 0x2a333a, roughness: 0.72, metalness: 0.62 });
+  CRANE_DARK.color.convertSRGBToLinear();
+  CRANE_DARK.envMapIntensity = 0.2;
+
+  // 两点之间架一根方钢（纯局部四元数，不受父级旋转影响）
+  const _bA = new THREE.Vector3(), _bB = new THREE.Vector3(), _bD = new THREE.Vector3();
+  function chord(parent, ax, ay, az, bx, by, bz, w, h, mat) {
+    _bA.set(ax, ay, az); _bB.set(bx, by, bz);
+    _bD.subVectors(_bB, _bA);
+    const len = _bD.length();
+    if (len < 1e-4) return null;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, len), mat || CRANE_STEEL);
+    m.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), _bD.normalize());
+    parent.add(m);
+    return m;
+  }
+
   function buildCrane(cx, cz, rotY, scl) {
     const g = new THREE.Group();
-    const steel = MAT.contSteel;
-    const legH = 26, legIn = 7.5, legOut = 15;
-    // 四条腿 + 门架
-    for (const [lx, lz] of [[-legIn, -legOut], [legIn, -legOut], [-legIn, legOut], [legIn, legOut]]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.5, legH, 1.5), steel);
-      leg.position.set(lx, legH / 2, lz);
-      g.add(leg);
+    const GAUGE = 13;       // 轨距半宽（Z）
+    const SPAN = 10;        // 单侧腿的 X 跨度半宽
+    const LEG_TOP = 30;     // 门架顶标高
+    const TOWER_TOP = 44;   // 塔顶
+
+    // 四条腿：每条腿是两根斜柱围成的 A 型，底部张开、顶部收拢
+    for (const sx of [-SPAN, SPAN]) {
+      for (const sz of [-GAUGE, GAUGE]) {
+        for (const lean of [-1, 1]) {
+          chord(g,
+            sx + lean * 2.1, 0, sz + lean * 0.9,
+            sx + lean * 0.55, LEG_TOP, sz + lean * 0.22,
+            1.05, 1.05, CRANE_STEEL);
+        }
+        // 腿脚（行走台车）
+        const bogie = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.5, 1.9), CRANE_DARK);
+        bogie.position.set(sx, 0.75, sz);
+        g.add(bogie);
+      }
     }
-    // 门架横梁
-    for (const lz of [-legOut, legOut]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(legIn * 2 + 1.5, 1.6, 2.0), steel);
-      beam.position.set(0, legH * 0.62, lz);
-      g.add(beam);
+
+    // 下横梁：沿 X 把同侧两条腿连起来（水侧 / 陆侧各一根）
+    for (const sz of [-GAUGE, GAUGE]) {
+      chord(g, -SPAN - 2.4, 3.4, sz, SPAN + 2.4, 3.4, sz, 1.5, 1.9, CRANE_STEEL);
+      chord(g, -SPAN - 2.4, LEG_TOP - 1.2, sz, SPAN + 2.4, LEG_TOP - 1.2, sz, 1.3, 1.6, CRANE_STEEL);
+      // 侧面 X 斜撑：桁架感全靠它
+      chord(g, -SPAN, 3.4, sz, SPAN, LEG_TOP - 1.2, sz, 0.6, 0.6, CRANE_DARK);
+      chord(g, SPAN, 3.4, sz, -SPAN, LEG_TOP - 1.2, sz, 0.6, 0.6, CRANE_DARK);
+      // 竖向中柱
+      chord(g, 0, 3.4, sz, 0, LEG_TOP - 1.2, sz, 0.55, 0.55, CRANE_DARK);
     }
-    // 上部机房与主梁
-    const house = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 10), steel);
-    house.position.set(0, legH + 3, 0);
+    // 端面横撑（把水侧陆侧焊成整体）
+    for (const sx of [-SPAN, SPAN]) {
+      chord(g, sx, 3.4, -GAUGE, sx, 3.4, GAUGE, 1.3, 1.5, CRANE_STEEL);
+      chord(g, sx, LEG_TOP - 1.2, -GAUGE, sx, LEG_TOP - 1.2, GAUGE, 1.1, 1.3, CRANE_STEEL);
+      chord(g, sx, 3.4, -GAUGE, sx, LEG_TOP - 1.2, GAUGE, 0.5, 0.5, CRANE_DARK);
+      chord(g, sx, 3.4, GAUGE, sx, LEG_TOP - 1.2, -GAUGE, 0.5, 0.5, CRANE_DARK);
+    }
+
+    // 塔架：从门架顶往上收成 A 型，岸桥的骨架就是这个"高帽子"
+    for (const sz of [-GAUGE * 0.62, GAUGE * 0.62]) {
+      for (const sx of [-SPAN * 0.55, SPAN * 0.55]) {
+        chord(g, sx, LEG_TOP, sz, sx * 0.25, TOWER_TOP, sz * 0.45, 0.85, 0.85, CRANE_STEEL);
+      }
+      // 塔身横撑
+      for (let k = 1; k <= 3; k++) {
+        const t = k / 4;
+        const y = LEG_TOP + (TOWER_TOP - LEG_TOP) * t;
+        const half = SPAN * 0.55 * (1 - t * 0.75);
+        chord(g, -half, y, sz * (1 - t * 0.55), half, y, sz * (1 - t * 0.55), 0.55, 0.55, CRANE_DARK);
+      }
+    }
+    chord(g, 0, TOWER_TOP, -GAUGE * 0.28, 0, TOWER_TOP, GAUGE * 0.28, 1.6, 1.6, CRANE_STEEL);
+
+    // 大梁：陆侧到海侧一根长梁，截面做成上下弦 + 腹杆
+    const BOOM_Y = TOWER_TOP - 4.6, BOOM_BACK = 30, BOOM_FRONT = -64;
+    for (const sz of [-1.7, 1.7]) {
+      chord(g, BOOM_BACK, BOOM_Y, sz, BOOM_FRONT, BOOM_Y, sz, 1.5, 1.9, CRANE_STEEL);
+      chord(g, BOOM_BACK, BOOM_Y - 3.4, sz, BOOM_FRONT, BOOM_Y - 3.0, sz, 0.8, 0.9, CRANE_STEEL);
+      // 腹杆
+      for (let x = BOOM_FRONT + 4; x < BOOM_BACK; x += 7) {
+        chord(g, x, BOOM_Y, sz, x + 3.5, BOOM_Y - 3.2, sz, 0.4, 0.4, CRANE_DARK);
+      }
+    }
+    for (let x = BOOM_FRONT + 3; x < BOOM_BACK; x += 5.5) {
+      chord(g, x, BOOM_Y - 0.4, -1.7, x, BOOM_Y - 0.4, 1.7, 0.45, 0.45, CRANE_DARK);
+    }
+
+    // 拉杆：前拉 + 后拉，这是岸桥剪影最有辨识度的一笔
+    for (const sz of [-0.9, 0.9]) {
+      chord(g, 0, TOWER_TOP, sz, BOOM_FRONT + 2, BOOM_Y, sz, 0.55, 0.55, MAT.ropeSteel);
+      chord(g, 0, TOWER_TOP, sz, BOOM_BACK - 1, BOOM_Y, sz, 0.55, 0.55, MAT.ropeSteel);
+    }
+
+    // 机器房（陆侧后端）
+    const house = new THREE.Mesh(new THREE.BoxGeometry(11, 6.2, 9), CRANE_STEEL);
+    house.position.set(BOOM_BACK - 3, BOOM_Y + 5.4, 0);
     g.add(house);
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(44, 1.8, 2.6), steel);
-    boom.position.set(6, legH + 7.6, 0);
-    g.add(boom);
-    // 悬臂拉索
-    for (const tx of [-14, -6, 2, 10, 18]) {
-      const cable = new THREE.Mesh(new THREE.BoxGeometry(0.18, 9, 0.18), MAT.ropeSteel);
-      cable.position.set(tx, legH + 12, 0);
+    const houseTop = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.6, 9.6), CRANE_DARK);
+    houseTop.position.set(BOOM_BACK - 3, BOOM_Y + 8.8, 0);
+    g.add(houseTop);
+
+    // 小车 + 吊具（吊在半空，画面里能看出"正在作业"）
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 4.6), MAT.zinc);
+    trolley.position.set(-24, BOOM_Y - 2.2, 0);
+    g.add(trolley);
+    for (const sz of [-1.2, 1.2]) {
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 20, 4), MAT.ropeSteel);
+      cable.position.set(-24, BOOM_Y - 12.4, sz);
       g.add(cable);
     }
-    // 小车与吊具
-    const trolley = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 3.4), MAT.zinc);
-    trolley.position.set(-4, legH + 5.8, 0);
-    g.add(trolley);
-    const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 6.4), MAT.hazardY);
-    spreader.position.set(-4, legH - 12, 0);
+    const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.0, 6.6), MAT.hazardY);
+    spreader.position.set(-24, BOOM_Y - 22.6, 0);
     g.add(spreader);
+
     // 航空障碍灯
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), MAT.warningLight);
-    beacon.position.set(0, legH + 13.2, 0);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), MAT.warningLight);
+    beacon.position.set(0, TOWER_TOP + 1.1, 0);
     g.add(beacon);
+
     g.position.set(cx, 0, cz);
     g.rotation.y = rotY;
     g.scale.setScalar(scl || 1);
@@ -1598,9 +1730,11 @@ function buildYard() {
     scene.add(g);
     return g;
   }
-  buildCrane(-58, -118, 0.12, 1.0);
-  buildCrane(4, -138, -0.06, 0.94);
-  buildCrane(66, -122, 0.18, 1.02);
+
+  // 站在岸线上、boom 伸向海侧：腿脚落在码头前沿的轨道上，不是"浮在水里"
+  buildCrane(-72, -106, -Math.PI / 2, 1.0);
+  buildCrane(2, -106, -Math.PI / 2 + 0.035, 1.0);
+  buildCrane(76, -106, -Math.PI / 2 - 0.035, 1.0);
 
   const coverPoints = [];
 
@@ -1825,7 +1959,7 @@ function buildYard() {
 
   /* ── 杂物：托盘 / 油桶 / 轮胎 / 钢缆盘，撑起"这里是干活的地方" ── */
   const palletGeo = new THREE.BoxGeometry(1.2, 0.14, 1.0);
-  const palletMat = new THREE.MeshStandardMaterial({ color: 0x6a5535, roughness: 0.94, metalness: 0.02 });
+  const palletMat = new THREE.MeshStandardMaterial({ color: 0x3f3018, roughness: 0.95, metalness: 0.02 });
   palletMat.color.convertSRGBToLinear();
   for (const [x, z] of [[-4.2, 6.5], [6.2, -2], [-12, 12.5], [12.5, 11], [2, -8]]) {
     for (let k = 0; k < 3; k++) {
@@ -1866,7 +2000,7 @@ function buildYard() {
   }, 24, 2, true);
   const fenceMat = new THREE.MeshBasicMaterial({ map: fenceTex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, opacity: 0.75, depthWrite: false });
   const fy = 2.0;
-  [[0, -W, W * 2.2, 0], [0, W, W * 2.2, 0], [-W, 0, W * 2.2, Math.PI / 2], [W, 0, W * 2.2, Math.PI / 2]].forEach(([x, z, len, ry]) => {
+  [[0, W, W * 2.2, 0], [-W, 0, W * 2.2, Math.PI / 2], [W, 0, W * 2.2, Math.PI / 2]].forEach(([x, z, len, ry]) => {
     const f = new THREE.Mesh(new THREE.PlaneGeometry(len, fy * 2), fenceMat);
     f.position.set(x, fy, z); f.rotation.y = ry;
     scene.add(f);
@@ -1879,6 +2013,80 @@ function buildYard() {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, fy * 2, 6), MAT.contSteel);
       post.position.set(px, fy, pz);
       scene.add(post);
+    }
+  });
+
+  /* ── 靠海一侧不放 4m 铁丝网：改成混凝土防撞矮墙 + 黄黑警示，视线能直接落到码头前沿 ── */
+  const seaWallMat = (() => {
+    const c = document.createElement('canvas'); c.width = 1024; c.height = 256;
+    const x = c.getContext('2d');
+    x.fillStyle = '#6a6a62'; x.fillRect(0, 0, 1024, 256);
+    for (let i = 0; i < 30000; i++) {
+      const g = 88 + Math.random() * 76;
+      x.fillStyle = `rgba(${g},${g},${g - 5},${0.2 + Math.random() * 0.45})`;
+      const r = 0.6 + Math.random() * 2.0;
+      x.fillRect(Math.random() * 1024, Math.random() * 256, r, r);
+    }
+    // 预制板竖缝（每 2.2m 一道）+ 半高横缝
+    for (let i = 0; i <= 4; i++) { x.fillStyle = 'rgba(18,18,16,0.52)'; x.fillRect(i * 256 - 2, 0, 4, 256); }
+    x.fillStyle = 'rgba(18,18,16,0.46)'; x.fillRect(0, 126, 1024, 3);
+    // 水渍垂流
+    for (let i = 0; i < 46; i++) {
+      const px = Math.random() * 1024, w = 2 + Math.random() * 11, h = 26 + Math.random() * 150, y0 = Math.random() * 70;
+      const g = x.createLinearGradient(0, y0, 0, y0 + h);
+      g.addColorStop(0, 'rgba(26,28,26,0.34)'); g.addColorStop(1, 'rgba(26,28,26,0)');
+      x.fillStyle = g; x.fillRect(px, y0, w, h);
+    }
+    // 磕碰露骨料
+    for (let i = 0; i < 150; i++) {
+      x.fillStyle = `rgba(${150 + Math.random() * 60 | 0},${146 + Math.random() * 58 | 0},${136 + Math.random() * 52 | 0},0.55)`;
+      x.beginPath(); x.arc(Math.random() * 1024, Math.random() * 256, 1 + Math.random() * 4.5, 0, 7); x.fill();
+    }
+    // 底部积灰
+    const gg = x.createLinearGradient(0, 190, 0, 256);
+    gg.addColorStop(0, 'rgba(30,30,26,0)'); gg.addColorStop(1, 'rgba(30,30,26,0.5)');
+    x.fillStyle = gg; x.fillRect(0, 190, 1024, 66);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(24, 1); t.anisotropy = 16;
+    return new THREE.MeshStandardMaterial({ map: t, color: 0x9e9e96, roughness: 0.94, metalness: 0.03 });
+  })();
+  const seaWall = new THREE.Mesh(new THREE.BoxGeometry(W * 2.3, 1.08, 0.36), seaWallMat);
+  seaWall.position.set(0, 0.54, -W);
+  seaWall.castShadow = true; seaWall.receiveShadow = true;
+  scene.add(seaWall);
+  const swCap = new THREE.Mesh(new THREE.BoxGeometry(W * 2.3, 0.16, 0.42), MAT.hazardY);
+  swCap.position.set(0, 1.14, -W);
+  scene.add(swCap);
+  for (let i = -Math.floor(W * 2.3 / 3.4); i <= Math.floor(W * 2.3 / 3.4); i++) {
+    const blk = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.155, 0.43), MAT.hazardK);
+    blk.position.set(i * 3.4, 1.145, -W);
+    scene.add(blk);
+  }
+  // 立杆警示灯
+  for (let i = -4; i <= 4; i++) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.9, 8), MAT.contSteel);
+    pole.position.set(i * 9.5, 1.6, -W);
+    scene.add(pole);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffb347 }));
+    lamp.position.set(i * 9.5, 2.08, -W);
+    scene.add(lamp);
+  }
+
+  /* ── 岸桥运行轨道：两条钢轨 + 枕木带，让"码头前沿"有地面逻辑 ── */
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x8d8f8c, roughness: 0.34, metalness: 0.82 });
+  const tieMat = new THREE.MeshStandardMaterial({ color: 0x2b2c29, roughness: 0.95, metalness: 0.03 });
+  [-96, -116].forEach((rz) => {
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(W * 3.2, 0.06, 1.5), tieMat);
+    bed.position.set(0, 0.03, rz); bed.receiveShadow = true; scene.add(bed);
+    [-0.5, 0.5].forEach((off) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(W * 3.2, 0.13, 0.13), railMat);
+      rail.position.set(0, 0.1, rz + off); rail.castShadow = true; scene.add(rail);
+    });
+    // 轨枕
+    for (let i = -30; i <= 30; i++) {
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 1.45), tieMat);
+      tie.position.set(i * 2.2, 0.075, rz); scene.add(tie);
     }
   });
 
