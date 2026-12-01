@@ -2083,27 +2083,55 @@ class Enemy {
         }
       });
       this.group.add(this.model);
-      // 模型原生朝向为 -Z，翻转 180° 与 group 的 +Z 前向对齐（否则会倒着跑）
-      this.model.rotation.y = Math.PI;
+      // operator.glb 原生就是 +Z 朝前，与 group 前向一致，不需要翻转
+      // （soldier.glb 是 -Z 朝前才需要转 180°，换模型时这行最容易踩坑）
+      this.model.rotation.y = 0;
       // 骨骼索引（去掉 mixamorig 前缀）
       this.bones = {};
       this.model.traverse(o => {
         if (o.isBone) this.bones[o.name.replace('mixamorig', '')] = o;
       });
+      // 扫描模型的 bind pose 不是零旋转（Hips 自带 -0.33 前倾、四肢是 A-pose），
+      // 直接 rotation.set 等于把骨骼按回零位，会缩脖、仰头、僵直。
+      // 存下 rest，所有姿态都做成"在 rest 之上叠加增量"。
+      this.restQ = {};
+      this.model.traverse(o => {
+        if (o.isBone) this.restQ[o.name.replace('mixamorig', '')] = o.quaternion.clone();
+      });
+      // operator.glb 用 Unity Mecanim 命名，与 Mixamo 只差三处，补别名即可复用整套动画层
+      (function alias(B) {
+        if (B.Spine01 && !B.Spine1) B.Spine1 = B.Spine01;
+        if (B.Spine02 && !B.Spine2) B.Spine2 = B.Spine02;
+        if (B.neck && !B.Neck) B.Neck = B.neck;
+        if (!B.Neck && B.Head) B.Neck = B.Head;
+      })(this.bones);
       // 动画：全部改为程序化驱动（步态 IK + 瞄准层），不留 Mixamo 旧 clip
       this.gait = Math.random();
+      // 扫描模型自带 walk/run：站姿与步态交给美术调过的 clip，程序化层只负责瞄准与受击
+      this.mixer = null;
+      if (soldierClips && soldierClips.length) {
+        const cw = soldierClips.find(c => c.name === 'Walk') || soldierClips[0];
+        const cr = soldierClips.find(c => c.name === 'Run') || cw;
+        this.mixer = new THREE.AnimationMixer(this.model);
+        this.actW = this.mixer.clipAction(cw); this.actR = this.mixer.clipAction(cr);
+        this.actW.play(); this.actR.play();
+        this.actW.weight = 1; this.actR.weight = 0;
+        this.actW.time = 0.02; this.actR.time = 0;
+        this.mixer.update(0);
+        this.walkRate = soldierClips.__wr || 1;
+      }
       this.vel = new THREE.Vector3();
       this.bobY = 0;
       this.ankleY = 0.135 * s;
-      this.mixer = null;
       this.actions = {};
       // 手持枪械：直接挂到模型骨骼根上，用模型本地坐标系（前向 -Z，枪口天然朝前）
       const gun = buildEnemyGun();
-      gun.position.set(0.02, 1.30, -0.235);
-      gun.rotation.set(0, 0, 0);
-      gun.scale.setScalar(1.08);
+      // 枪管在 gun 局部是 -Z，模型前向是 +Z，所以整枪转 180° 并挪到身前
+      gun.position.set(0.13, 1.29, 0.34);
+      gun.rotation.set(0, Math.PI, 0);
+      gun.scale.setScalar(1.16);
       this.gun = gun;
-      this.model.add(gun);
+      this.group.add(gun);   // 挂在 group 上：跟着身体朝向走，不受骨骼蒙皮影响
       this.gunTip = new THREE.Object3D();
       this.gunTip.position.set(0, 0.012, -0.60);
       gun.add(this.gunTip);
@@ -2155,7 +2183,8 @@ class Enemy {
       MAT.buckle = new THREE.MeshLambertMaterial({ color: lin(0x55585a) });
     }
     const G = new THREE.Group();
-    // model 本地 +Z 是背后（模型转了 180°），所以背包放正 Z
+    // gear 的坐标是按旧模型（前向 -Z）写的：+Z 当背后。operator.glb 前向 +Z，整组转 180° 对齐
+    G.rotation.y = Math.PI;
     const box = (w, h, d, mat, x, y, z, rx, ry, rz) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
       m.position.set(x, y, z);
@@ -2172,30 +2201,10 @@ class Enemy {
     // —— 肩带：从肩翻到腋下
     box(0.055, 0.30, 0.028, MAT.strap, -0.115, 1.32, 0.055, 0.22, 0, 0.10);
     box(0.055, 0.30, 0.028, MAT.strap, 0.115, 1.32, 0.055, 0.22, 0, -0.10);
-    // —— 胸前弹匣袋 x3 + 快拆扣
-    for (let i = -1; i <= 1; i++) {
-      box(0.078, 0.115, 0.062, MAT.gear, i * 0.088, 1.055, -0.135, 0, 0, 0);
-      box(0.070, 0.016, 0.066, MAT.strap, i * 0.088, 1.108, -0.136);
-    }
-    box(0.20, 0.026, 0.05, MAT.buckle, 0, 0.975, -0.128);
-    // —— 腰侧杂物包 + 水壶
-    box(0.085, 0.10, 0.075, MAT.gearDark, -0.155, 0.965, 0.015);
-    const canteen = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.115, 12), MAT.gear);
-    canteen.position.set(0.16, 0.96, 0.03); canteen.castShadow = true; G.add(canteen);
-    // —— 护膝
-    box(0.125, 0.115, 0.085, MAT.gearDark, -0.105, 0.505, -0.075, 0.16, 0, 0);
-    box(0.125, 0.115, 0.085, MAT.gearDark, 0.105, 0.505, -0.075, 0.16, 0, 0);
-    // —— 大腿绑带 + 手枪套
-    box(0.028, 0.09, 0.10, MAT.strap, 0.125, 0.665, -0.01);
-    box(0.062, 0.135, 0.055, MAT.gearDark, 0.165, 0.645, -0.015);
-    // —— 左臂臂章 + 肩部识别带
-    box(0.052, 0.062, 0.020, MAT.buckle, -0.215, 1.335, -0.02, 0, 0, 0.12);
-    // —— 头盔后部配重 + 天线
-    box(0.115, 0.055, 0.055, MAT.gearDark, 0.055, 1.665, 0.085);
-    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.20, 6), MAT.strap);
-    ant.position.set(0.095, 1.76, 0.09); ant.rotation.z = -0.16; G.add(ant);
-    // —— 腿侧弹匣收集袋
-    box(0.055, 0.10, 0.045, MAT.gear, -0.13, 0.72, 0.02);
+    // —— 头盔后侧配重 + 天线（扫描模型没有这些，靠它补一点剪影）
+    box(0.105, 0.05, 0.05, MAT.gearDark, 0.058, 1.655, 0.085);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.19, 6), MAT.strap);
+    ant.position.set(0.098, 1.75, 0.09); ant.rotation.z = -0.15; G.add(ant);
     this.model.add(G);
     this.gear = G;
   }
@@ -2204,15 +2213,29 @@ class Enemy {
   applyCombatPose(dt) {
     const B = this.bones;
     if (!B || !B.RightArm) return;
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    // 步频跟随实际移动速度，否则会滑步；站立时冻结在双脚并拢的中立帧
+    if (this.mixer) {
+      if (sp < 0.18) {
+        this.mixer.setTime(0.02);
+      } else {
+        const k = THREE.MathUtils.clamp((sp - 1.6) / 2.6, 0, 1);
+        this.actW.weight = 1 - k; this.actR.weight = k;
+        this.mixer.update(dt * (0.55 + sp * 0.30));
+      }
+    }
+    // 受击抖动与开火后坐：在动画姿态上乘一个增量，不能直接覆写欧拉角
     const rk = this.recoilKick || 0;
     const hit = this.hitT > 0 ? Math.min(1, this.hitT / 0.28) : 0;
-    const set = (b, v, dx, dy, dz) => {
-      if (!b) return;
-      b.rotation.set(v[0] + (dx || 0), v[1] + (dy || 0), v[2] + (dz || 0));
-    };
-    set(B.Spine2, COMBAT_POSE.Spine2, -rk * 0.08 + hit * 0.30, hit * 0.24, 0);
-    set(B.Spine1, COMBAT_POSE.Spine1, -hit * 0.13, hit * 0.20, 0);
-    set(B.Head, COMBAT_POSE.Head, rk * 0.05 - hit * 0.24, -hit * 0.18, 0);
+    if (rk || hit) {
+      const bump = (b, ax, ay, az) => {
+        if (!b) return;
+        _poseE.set(ax, ay, az, 'XYZ'); _poseQ.setFromEuler(_poseE);
+        b.quaternion.multiply(_poseQ);
+      };
+      bump(B.Spine2, -rk * 0.06 + hit * 0.22, hit * 0.16, 0);
+      bump(B.Head, rk * 0.04 - hit * 0.18, -hit * 0.14, 0);
+    }
     if (this.hitT > 0) this.hitT -= dt;
     if (this.recoilKick > 0) this.recoilKick = Math.max(0, this.recoilKick - dt * 6);
   }
@@ -2237,7 +2260,7 @@ class Enemy {
     this.model.getWorldQuaternion(q);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);  // operator.glb 前向是 +Z
     const sr = B.RightArm.getWorldPosition(new THREE.Vector3());
     const sl = B.LeftArm.getWorldPosition(new THREE.Vector3());
     ikArm(B.RightArm, B.RightForeArm, B.RightHand, grip,
@@ -2250,6 +2273,7 @@ class Enemy {
   solveLegs(dt) {
     const B = this.bones;
     if (!B || !B.LeftUpLeg || !B.RightUpLeg || !B.LeftFoot || !B.RightFoot) return;
+    if (this.mixer) { this.model.position.y = 0; return; }
     const sp = Math.hypot(this.vel.x, this.vel.z);
     const moveK = Math.min(1, sp / 0.28);
     const stride = THREE.MathUtils.clamp(sp * 0.34, 0.18, 0.64);
@@ -2448,9 +2472,9 @@ function buildEnemyGun() {
   // 敌人枪用哑光版本：共享材质 metalness .95 在夕阳直射下会过曝成白条
   if (!buildEnemyGun._m) {
     const lg = (h) => new THREE.Color(h).convertSRGBToLinear();
-    const mm2 = new THREE.MeshLambertMaterial({ color: lg(0x33383d) });
-    const ms2 = new THREE.MeshLambertMaterial({ color: lg(0x5c6368) });
-    const mp2 = new THREE.MeshLambertMaterial({ color: lg(0x1d2023) });
+    const mm2 = new THREE.MeshLambertMaterial({ color: lg(0x4b5259) });
+    const ms2 = new THREE.MeshLambertMaterial({ color: lg(0x7c848b) });
+    const mp2 = new THREE.MeshLambertMaterial({ color: lg(0x2a2e33) });
     buildEnemyGun._m = { metal: mm2, steel: ms2, poly: mp2 };
   }
   const EM = buildEnemyGun._m;
@@ -2499,10 +2523,15 @@ function drawHp(e) {
 }
 
 /* 持枪时的躯干姿态（手臂交给运行时 IK，见 solveArms） */
+const _poseQ = new THREE.Quaternion();
+const _poseE = new THREE.Euler();
 const COMBAT_POSE = {
-  Spine2: [0.05, -0.30, 0],
+  // operator.glb 的 bind pose 自带 Hips -0.33 / Spine02 +0.40 的前倾，
+  // 这里先把它抵消成直立，再叠持枪含胸的增量
+  Hips: [0.33, 0, 0],
+  Spine2: [-0.36, -0.30, 0],
   Spine1: [0, 0, 0],
-  Head: [-0.03, 0.10, 0],
+  Head: [-0.05, 0.10, 0],
 };
 
 /* 两骨 IK：把一段骨骼链的末端精确摆到世界坐标 target 上，pole 决定肘部朝向 */
@@ -3182,49 +3211,39 @@ function loadAssets() {
     showWarn('HDRI 环境光照加载失败，使用基础光照。');
   });
 
-  // 士兵模型
-  // 深色战术涂装：原版贴图是白陶瓷+沙色装甲，在软光下一片死白且毫无材质区分，
-  // 这里换成重绘的作战涂装贴图（石墨灰装甲 / 橄榄织物 / 暗红识别条 + 积尘磨损）
-  const soldierTex = new THREE.TextureLoader().load('assets/models/soldier_tex.jpg', t => {
-    t.encoding = THREE.sRGBEncoding;
-    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    t.needsUpdate = true;
-  });
-  gltfLoader.load('assets/models/soldier.glb', gltf => {
+  // 士兵模型：换成 grab3d 的 CC0 写实步兵（数字迷彩 / 头盔 / 板载具 / 护膝 / 战术靴，
+  // 800k 面 4K 贴图的骨骼绑定版本）。原来是 Halo 风格的白陶瓷机甲，贴图再怎么画也救不回来。
+  gltfLoader.load('assets/models/operator.glb', gltf => {
     const root = gltf.scene;
-    // 归一化到 1.8m 高
-    const box = new THREE.Box3().setFromObject(root);
-    const size = new THREE.Vector3(); box.getSize(size);
-    const s = 1.8 / Math.max(0.001, size.y);
-    root.scale.setScalar(s);
+    root.updateMatrixWorld(true);
+    // SkinnedMesh 的 geometry bbox 是绑定前的（0.018 尺度），真实身高要按骨骼最高点算
+    let topY = 0;
+    root.traverse(o => {
+      if (o.isBone) topY = Math.max(topY, o.getWorldPosition(new THREE.Vector3()).y);
+    });
+    root.scale.setScalar(1.82 / Math.max(0.0001, topY));
     root.traverse(o => {
       if (o.isMesh && o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         mats.forEach(mm => {
-          mm.envMapIntensity = 0.55;
-          if (mm.name === 'VanguardBodyMat') {
-            mm.map = soldierTex;
-            if (mm.color) mm.color.setRGB(1, 1, 1);
-            mm.roughness = 0.62;      // 装甲板半哑光；织物靠贴图亮度自然显粗
-            mm.metalness = 0.18;
-            // 边缘光：深色装甲在暗场里必须靠菲涅尔轮廓光立起来，
-            // 加灯会让整场过曝，改在着色器里按视角加（顶级 FPS 的标准做法）
-            mm.onBeforeCompile = (shader) => {
-              shader.fragmentShader = shader.fragmentShader.replace(
+          mm.envMapIntensity = 0.34;
+          // 原始迷彩偏黄绿、整体偏亮，压成码头黄昏下的暗绿灰作战服
+          if (mm.color) mm.color.setRGB(0.46, 0.49, 0.43);
+          mm.roughness = 0.80;
+          mm.metalness = 0.05;
+          // 菲涅尔边缘光：暗场里靠它把轮廓从集装箱上切出来
+          mm.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <output_fragment>',
+              [
+                'float rimF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.6);',
+                'float rimUp = clamp(normal.y * 0.34 + 0.66, 0.0, 1.0);',
+                'outgoingLight += vec3(0.30, 0.42, 0.56) * rimF * rimUp * 1.55;',
                 '#include <output_fragment>',
-                [
-                  'float rimF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.3);',
-                  'float rimUp = clamp(normal.y * 0.36 + 0.70, 0.0, 1.0);',
-                  'float rimSide = clamp(abs(normal.x) * 0.55 + 0.62, 0.0, 1.0);',
-                  'outgoingLight += vec3(0.42, 0.64, 0.92) * rimF * rimUp * rimSide * 2.15;',
-                  '#include <output_fragment>',
-                ].join('\n')
-              );
-            };
-            mm.customProgramCacheKey = () => 'enemy-rim';
-          } else {
-            if (mm.color) mm.color.multiplyScalar(0.72);
-          }
+              ].join('\n')
+            );
+          };
+          mm.customProgramCacheKey = () => 'enemy-rim-op';
           mm.needsUpdate = true;
         });
         o.castShadow = true;
@@ -3233,7 +3252,13 @@ function loadAssets() {
       }
     });
     soldierProto = root;
-    soldierClips = gltf.animations;
+    // 新模型只有 walk/run 两条 clip，且是 Unity Mecanim 命名（Spine01/Spine02/neck）
+    const clipMap = {};
+    gltf.animations.forEach(c => { clipMap[c.name.toLowerCase()] = c; });
+    if (clipMap.walk) clipMap.walk.name = 'Walk';
+    if (clipMap.run) clipMap.run.name = 'Run';
+    soldierClips = gltf.animations.slice();
+    if (clipMap.walk) soldierClips.push(clipMap.walk.clone());
   }, undefined, () => {
     assetsOK = false;
     soldierProto = null;
@@ -3400,6 +3425,12 @@ function animate() {
   if (gradePass) gradePass.uniforms.uTime.value = performance.now() * 0.001;
   drawMinimap();
 
+  // 敌人持枪姿态最终校正：动画/状态更新之后、渲染之前统一再算一次 IK，
+  // 保证蒙皮矩阵拿到的是"手在枪上"的最终姿态（否则会被上一帧的 mixer 结果盖掉）
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e && e.alive && e.bones && e.solveArms) e.solveArms();
+  }
   if (composer && !NO_POST) composer.render(dt);
   else renderer.render(scene, camera);
 }
@@ -3518,6 +3549,7 @@ loadAssets();
 
 // 调试挂载（便于自动化截图/性能排查，不影响玩法）
 window.__SP = { THREE, scene, camera, renderer, enemies, weaponModels, vmRoot, startGame,
+  get soldierClips(){ return soldierClips; }, get soldierProto(){ return soldierProto; },
   get composer(){return composer;}, get bloom(){return bloomPass;}, sun, hemi, MAT,
   player, keys, updatePlayer, damagePlayer, colliders, collideXZ,
   get locked() { return locked; }, set locked(v) { locked = v; },
