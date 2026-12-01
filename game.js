@@ -1202,10 +1202,10 @@ function makeCorrugPanel(w, h, waves, depth) {
 }
 
 /* 沥青地面：骨料颗粒 + 裂缝 + 补丁 + 轮迹 */
-const asphaltMap = canvasTex(1024, (ctx, s) => {
+const asphaltMap = canvasTex(2048, (ctx, s) => {
   ctx.fillStyle = '#232528'; ctx.fillRect(0, 0, s, s);
   // 骨料：沥青是碎石子和沥青胶的混合物，颗粒感是它最本质的特征
-  for (let i = 0; i < 52000; i++) {
+  for (let i = 0; i < 190000; i++) {
     const g = 26 + Math.random() * 74;
     ctx.fillStyle = `rgba(${g},${g},${g + 3},${Math.random() * 0.40})`;
     ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 1 + Math.random() * 2);
@@ -1218,18 +1218,44 @@ const asphaltMap = canvasTex(1024, (ctx, s) => {
   }
   // 裂缝：细、碎、不成图案
   ctx.strokeStyle = 'rgba(10,10,11,.70)';
-  for (let i = 0; i < 34; i++) {
-    ctx.lineWidth = 0.5 + Math.random() * 1.4;
+  for (let i = 0; i < 60; i++) {
+    ctx.lineWidth = 0.5 + Math.random() * 1.6;
     ctx.beginPath();
     let x = Math.random() * s, y = Math.random() * s;
     ctx.moveTo(x, y);
-    for (let k = 0; k < 8; k++) {
-      x += (Math.random() - 0.5) * 70; y += (Math.random() - 0.5) * 70;
+    for (let k = 0; k < 9; k++) {
+      x += (Math.random() - 0.5) * 110; y += (Math.random() - 0.5) * 110;
       ctx.lineTo(x, y);
     }
     ctx.stroke();
   }
-}, 11, 11, true);
+  // 轮胎痕：码头堆场被集卡压出的两道深色弧线，是最能"说明这里跑过车"的东西
+  for (let i = 0; i < 14; i++) {
+    const x0 = Math.random() * s, y0 = Math.random() * s;
+    const ang = Math.random() * Math.PI, len = 260 + Math.random() * 700;
+    const curve = (Math.random() - 0.5) * 0.9;
+    for (const off of [-9, 9]) {
+      ctx.strokeStyle = 'rgba(12,12,13,' + (0.10 + Math.random() * 0.12).toFixed(2) + ')';
+      ctx.lineWidth = 7 + Math.random() * 5;
+      ctx.beginPath();
+      for (let t = 0; t <= 1; t += 0.06) {
+        const px = x0 + Math.cos(ang) * len * t + Math.cos(ang + Math.PI / 2) * off + Math.sin(t * 6) * curve * 40;
+        const py = y0 + Math.sin(ang) * len * t + Math.sin(ang + Math.PI / 2) * off + Math.cos(t * 6) * curve * 30;
+        t === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  }
+  // 油污：不规则深色淤积，边缘带一点虹彩
+  for (let i = 0; i < 24; i++) {
+    const x = Math.random() * s, y = Math.random() * s, r = 22 + Math.random() * 90;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(9,9,11,' + (0.30 + Math.random() * 0.30).toFixed(2) + ')');
+    g.addColorStop(0.7, 'rgba(14,14,17,.16)');
+    g.addColorStop(1, 'rgba(14,14,17,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, r, r * (0.5 + Math.random() * 0.6), Math.random() * 3, 0, 7); ctx.fill();
+  }
+}, 18, 18, true);
 
 /* 粗糙度：整片沥青都是哑光的，只有零星积水/油膜处才光滑。
    上一版把大片区域画成镜面，结果地面反光成雪原 —— 这个上限必须卡死。 */
@@ -1261,14 +1287,14 @@ const asphaltNormal = (() => {
     ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 1 + Math.random() * 3);
   }
   const t = normalFromHeight(hc, 0.55);
-  t.repeat.set(11, 11);
+  t.repeat.set(18, 18);
   return t;
 })();
 
 MAT.asphalt = new THREE.MeshStandardMaterial({
   map: asphaltMap, normalMap: asphaltNormal, roughnessMap: asphaltRough,
   color: 0xffffff, roughness: 1.0, metalness: 0.04,
-  normalScale: new THREE.Vector2(0.42, 0.42),
+  normalScale: new THREE.Vector2(0.58, 0.58),
 });
 MAT.asphalt.envMapIntensity = 0.10;
 
@@ -1382,6 +1408,49 @@ function buildYard() {
   floor.receiveShadow = true;
   scene.add(floor);
   worldMeshes.push(floor);
+
+  /* 积水：实心面片 + 低粗糙度 + 环境反射。贴图里画的"深色水渍"永远是哑光的，
+     只有真的反射天空，才看得出这是一滩水 */
+  // 边缘必须羽化，硬边正圆一眼就是"贴了一张圆片"
+  const puddleAlpha = canvasTex(256, (ctx, s) => {
+    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    g.addColorStop(0.00, 'rgba(255,255,255,1)');
+    g.addColorStop(0.52, 'rgba(255,255,255,.96)');
+    g.addColorStop(0.78, 'rgba(255,255,255,.52)');
+    g.addColorStop(0.92, 'rgba(255,255,255,.14)');
+    g.addColorStop(1.00, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+    // 破口：水洼不是完整圆，边缘被沥青咬掉几块
+    ctx.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * 7, r = s * (0.34 + Math.random() * 0.18);
+      const x = s / 2 + Math.cos(a) * r, y = s / 2 + Math.sin(a) * r, rr = 8 + Math.random() * 30;
+      const g2 = ctx.createRadialGradient(x, y, 0, x, y, rr);
+      g2.addColorStop(0, 'rgba(0,0,0,.85)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.fill();
+    }
+  });
+  const puddleMat = new THREE.MeshStandardMaterial({
+    color: 0x090c11, roughness: 0.13, metalness: 0.16,
+    transparent: true, opacity: 0.66, depthWrite: false,
+    alphaMap: puddleAlpha,
+  });
+  puddleMat.envMapIntensity = 0.55;
+  const puddleGeo = new THREE.CircleGeometry(1, 22);
+  // 水洼要少而小：满地都是会变成镜面地板，真实堆场只有低洼处积水
+  const puddles = [
+    [2.4, 18.0, 1.5, 0.48], [-5.6, 15.8, 1.1, 0.62], [6.4, 13.2, 1.3, 0.44],
+    [-2.4, 9.4, 1.7, 0.52], [10.2, 6.6, 1.2, 0.48], [-11.0, 4.0, 1.4, 0.54],
+    [3.8, -3.2, 1.6, 0.44], [-7.6, -8.8, 1.1, 0.58],
+  ];
+  puddles.forEach(([px, pz, pr, sq], i) => {
+    const p = new THREE.Mesh(puddleGeo, puddleMat);
+    p.rotation.x = -Math.PI / 2;
+    p.rotation.z = i * 1.37;
+    p.scale.set(pr, pr * sq, 1);
+    p.position.set(px, 0.006, pz);
+    scene.add(p);
+  });
 
   /* ── 天空：黄昏阴云 ── */
   const skyTex = canvasTex(1024, (ctx, s) => {
@@ -2061,7 +2130,7 @@ function updateScifi(dt) {
 /* ===================== 灯光 ===================== */
 /* 三区分光：低角度黄昏 key（长阴影、暖调） + 天光 fill（冷） + 背侧 rim（勾轮廓）。
    码头是黄昏阴天，太阳压得很低，主光和天光的色温必须拉开，画面才不会平。 */
-const sun = new THREE.DirectionalLight(0xffc08a, 2.15);
+const sun = new THREE.DirectionalLight(0xffc08a, 2.05);
 sun.position.set(46, 28, 44);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -2075,11 +2144,11 @@ sun.shadow.normalBias = 0.03;
 scene.add(sun);
 scene.add(sun.target);
 
-const hemi = new THREE.HemisphereLight(0x9db6cc, 0x2a251f, 0.58);
+const hemi = new THREE.HemisphereLight(0x9db6cc, 0x2a251f, 0.72);
 scene.add(hemi);
 
 /* 正面补光：只补朝向玩家的那面，避免角色逆光成纯剪影 */
-const fill = new THREE.DirectionalLight(0xa8c4dd, 0.34);
+const fill = new THREE.DirectionalLight(0xa8c4dd, 0.46);
 fill.position.set(-38, 16, 44);
 scene.add(fill);
 
